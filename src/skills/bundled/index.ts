@@ -1,7 +1,7 @@
 import { feature } from 'bun:bundle'
 import { getIsInteractive } from '../../bootstrap/state.js'
 import { registerBatchSkill } from './batch.js'
-import { shouldEnableClaudeInChromeSkill } from './claudeInChromeAccess.js'
+import { shouldEnableClaudeInChromeSkill } from './openClaudeInChromeAccess.js'
 import { registerDebugSkill } from './debug.js'
 import { registerKeybindingsSkill } from './keybindings.js'
 import { registerLoopSkill } from './loop.js'
@@ -67,7 +67,7 @@ export function initBundledSkills(): void {
   // auto-enabled in interactive sessions and requires an optional package.
   if (getIsInteractive() && shouldEnableClaudeInChromeSkill()) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { registerClaudeInChromeSkill } = require('./claudeInChrome.js')
+    const { registerClaudeInChromeSkill } = require('./openClaudeInChrome.js')
     registerClaudeInChromeSkill()
   }
   if (feature('RUN_SKILL_GENERATOR')) {

@@ -2,7 +2,7 @@ import { Text } from '../ink.js'
 import {
   isChromeExtensionInstalled,
   shouldEnableClaudeInChrome,
-} from '../utils/claudeInChrome/setup.js'
+} from '../utils/openClaudeInChrome/setup.js'
 import { useStartupNotification } from './notifs/useStartupNotification.js'
 
 const EXTENSION_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md'

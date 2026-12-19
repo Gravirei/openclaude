@@ -40,7 +40,7 @@ import { tmpdir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { execaSync } from 'execa'
 
-import { renderWrapperScript } from '../src/utils/claudeInChrome/launch.js'
+import { renderWrapperScript } from '../src/utils/openClaudeInChrome/launch.js'
 import {
   validateInstallHygieneFields,
   validateRuntimeDependencyContract,

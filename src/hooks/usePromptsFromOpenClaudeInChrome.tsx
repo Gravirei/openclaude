@@ -10,7 +10,7 @@ import type { PermissionMode } from '../types/permissions.js'
 import {
   CLAUDE_IN_CHROME_MCP_SERVER_NAME,
   isTrackedClaudeInChromeTabId,
-} from '../utils/claudeInChrome/common.js'
+} from '../utils/openClaudeInChrome/common.js'
 import { lazySchema } from '../utils/lazySchema.js'
 import { logError } from '../utils/log.js'
 import { enqueuePendingNotification } from '../utils/messageQueueManager.js'

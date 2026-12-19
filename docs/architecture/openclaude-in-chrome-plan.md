@@ -27,17 +27,17 @@ Non-goals:
 
 | Component | Disposition |
 | --- | --- |
-| `src/utils/claudeInChrome/chromeNativeHost.ts` | **Keep.** Complete pure-TypeScript native messaging host: length-prefixed Chrome stdio ↔ Unix socket / Windows named pipe ↔ MCP clients. |
-| `src/utils/claudeInChrome/launch.ts` | **Keep.** CLI entrypoint resolution and native-host wrapper generation (fixed in #2146). |
-| `src/utils/claudeInChrome/common.ts` | **Keep/modify.** Browser path detection, `openInChrome`, socket paths, tab tracking. Replace extension IDs. |
-| `src/utils/claudeInChrome/startup.ts` | **Keep/modify.** `explicit`/`auto` config merge. Replace subscriber gate inputs. |
-| `src/utils/claudeInChrome/prompt.ts`, `toolRendering.tsx` | **Keep/modify.** Prompt and TUI rendering. Align tool list. |
-| `src/commands/chrome/chrome.tsx`, `ClaudeInChromeOnboarding.tsx`, `useChromeExtensionNotification.tsx` | **Keep/modify.** Rebrand URLs/copy and enablement checks. |
+| `src/utils/openClaudeInChrome/chromeNativeHost.ts` | **Keep.** Complete pure-TypeScript native messaging host: length-prefixed Chrome stdio ↔ Unix socket / Windows named pipe ↔ MCP clients. |
+| `src/utils/openClaudeInChrome/launch.ts` | **Keep.** CLI entrypoint resolution and native-host wrapper generation (fixed in #2146). |
+| `src/utils/openClaudeInChrome/common.ts` | **Keep/modify.** Browser path detection, `openInChrome`, socket paths, tab tracking. Replace extension IDs. |
+| `src/utils/openClaudeInChrome/startup.ts` | **Keep/modify.** `explicit`/`auto` config merge. Replace subscriber gate inputs. |
+| `src/utils/openClaudeInChrome/prompt.ts`, `toolRendering.tsx` | **Keep/modify.** Prompt and TUI rendering. Align tool list. |
+| `src/commands/chrome/chrome.tsx`, `OpenClaudeInChromeOnboarding.tsx`, `useChromeExtensionNotification.tsx` | **Keep/modify.** Rebrand URLs/copy and enablement checks. |
 | `src/services/mcp/client.ts` (in-process path, ~1806-1825) | **Keep.** Point the import at the local server module. |
 | `src/utils/attachments.ts`, `src/services/api/claude.ts` | **Keep.** ToolSearch instruction injection stays valid. |
 | `@ant/claude-for-chrome-mcp` | **Replace** with a local module providing `BROWSER_TOOLS` + `createClaudeForChromeMcpServer`. |
-| `src/utils/claudeInChrome/mcpServer.ts` | **Modify.** Drop bridge/OAuth/lightning; keep context glue (permission mode, pairing, allowlisted analytics, disconnect guidance). |
-| `src/hooks/usePromptsFromClaudeInChrome.tsx` | **Restore.** The notification effect is stripped by a build-time `external !== 'ant'` gate; recover it from the embedded sourcemap and gate on our own enablement. |
+| `src/utils/openClaudeInChrome/mcpServer.ts` | **Modify.** Drop bridge/OAuth/lightning; keep context glue (permission mode, pairing, allowlisted analytics, disconnect guidance). |
+| `src/hooks/usePromptsFromOpenClaudeInChrome.tsx` | **Restore.** The notification effect is stripped by a build-time `external !== 'ant'` gate; recover it from the embedded sourcemap and gate on our own enablement. |
 | `scripts/build.ts` stub list, `src/optionalModules.d.ts` ambient module, `@ant` mocks in tests | **Delete.** |
 
 ## 3. Target architecture
@@ -84,12 +84,12 @@ Exit: issue filed and decisions recorded.
 
 ### Phase 1 — local MCP server (no extension yet)
 
-- Add `src/utils/claudeInChrome/browser/tools.ts`: `BROWSER_TOOLS`, zod input schemas,
+- Add `src/utils/openClaudeInChrome/browser/tools.ts`: `BROWSER_TOOLS`, zod input schemas,
   shared `ChromeToolName` type (move it out of `toolRendering.tsx`).
-- Add `src/utils/claudeInChrome/browser/server.ts`: `createClaudeForChromeMcpServer(context)`
+- Add `src/utils/openClaudeInChrome/browser/server.ts`: `createClaudeForChromeMcpServer(context)`
   using the already-present `@modelcontextprotocol/sdk` (v1.32.1); correlate requests with
   `tool_response` messages on the socket; reuse the disconnect guidance text.
-- Add `src/utils/claudeInChrome/browser/context.ts`: keep the context shape consumed by
+- Add `src/utils/openClaudeInChrome/browser/context.ts`: keep the context shape consumed by
   `services/mcp/client.ts`; remove `bridgeConfig`, OAuth token getters, and
   `callAnthropicMessages`.
 - Tests: schemas, request/response correlation, permission-mode validation, analytics
@@ -122,9 +122,9 @@ Exit: extension connects and one tool round-trip succeeds.
   semantics and the reserved MCP name check.
 - `mcpServer.ts`: local server factory; delete bridge, OAuth and lightning paths.
 - `services/mcp/client.ts`: keep in-process transport, change import only.
-- `skills/bundled/claudeInChromeAccess.ts` + `index.ts`: same enablement gate as startup.
+- `skills/bundled/openClaudeInChromeAccess.ts` + `index.ts`: same enablement gate as startup.
 - `prompt.ts` / `toolRendering.tsx`: align final tool names and summaries.
-- Restore the notification effect in `usePromptsFromClaudeInChrome.tsx` from the sourcemap
+- Restore the notification effect in `usePromptsFromOpenClaudeInChrome.tsx` from the sourcemap
   in commit `d2542c9a` (replace the Ant-only condition with our gate; keep the
   `set_permission_mode` sync effect).
 - Build: remove the `@ant` stub and ambient declaration; **no new runtime dependency** is
@@ -168,7 +168,7 @@ support matrix (start with Chrome; add Brave/Edge/Chromium/Vivaldi/Opera only as
 
 ## 8. Validation contract
 
-On this base tests are colocated (for example `src/utils/claudeInChrome/startup.test.ts`);
+On this base tests are colocated (for example `src/utils/openClaudeInChrome/startup.test.ts`);
 follow the existing style — no forced `test/` subdirectory.
 
 ```bash

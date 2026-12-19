@@ -16,7 +16,7 @@ export function shouldEnableClaudeInChromeSkill(options?: {
 function defaultShouldAutoEnableClaudeInChrome(): boolean {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { shouldAutoEnableClaudeInChrome } = require(
-    '../../utils/claudeInChrome/setup.js',
-  ) as typeof import('../../utils/claudeInChrome/setup.js')
+    '../../utils/openClaudeInChrome/setup.js',
+  ) as typeof import('../../utils/openClaudeInChrome/setup.js')
   return shouldAutoEnableClaudeInChrome()
 }

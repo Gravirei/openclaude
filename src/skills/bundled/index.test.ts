@@ -12,7 +12,7 @@ for (const interactive of [false, true]) {
     const modulePath = (path: string) => JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))
     const script = `
       import { mock } from 'bun:test'
-      mock.module(${modulePath('./claudeInChromeAccess.ts')}, () => ({
+      mock.module(${modulePath('./openClaudeInChromeAccess.ts')}, () => ({
         shouldEnableClaudeInChromeSkill: () => true,
       }))
       ${interactive ? "globalThis.MACRO = { VERSION: 'test-version' }" : 'delete globalThis.MACRO'}

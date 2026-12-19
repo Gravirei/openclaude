@@ -1,7 +1,7 @@
-import { BROWSER_TOOLS } from '../../utils/claudeInChrome/browser/index.js'
-import { BASE_CHROME_PROMPT } from '../../utils/claudeInChrome/prompt.js'
+import { BROWSER_TOOLS } from '../../utils/openClaudeInChrome/browser/index.js'
+import { BASE_CHROME_PROMPT } from '../../utils/openClaudeInChrome/prompt.js'
 import { registerBundledSkill } from '../bundledSkills.js'
-import { shouldEnableClaudeInChromeSkill } from './claudeInChromeAccess.js'
+import { shouldEnableClaudeInChromeSkill } from './openClaudeInChromeAccess.js'
 
 const CLAUDE_IN_CHROME_MCP_TOOLS = BROWSER_TOOLS.map(
   tool => `mcp__claude-in-chrome__${tool.name}`,

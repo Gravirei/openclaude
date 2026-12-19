@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { getClaudeInChromePermissionMode } from './usePromptsFromClaudeInChrome.tsx'
+import { getClaudeInChromePermissionMode } from './usePromptsFromOpenClaudeInChrome.tsx'
 
 describe('getClaudeInChromePermissionMode', () => {
   test('maps only fullAccess to skip-all permission checks', () => {

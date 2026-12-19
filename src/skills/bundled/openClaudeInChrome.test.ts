@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { shouldEnableClaudeInChromeSkill } from './claudeInChromeAccess.js'
+import { shouldEnableClaudeInChromeSkill } from './openClaudeInChromeAccess.js'
 
 describe('shouldEnableClaudeInChromeSkill', () => {
   test('requires both auto-enable eligibility and subscriber access', () => {
