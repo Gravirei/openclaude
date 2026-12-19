@@ -62,8 +62,8 @@ export function shouldEnableClaudeInChrome(chromeFlag?: boolean): boolean {
 
   // Check default config settings
   const config = getGlobalConfig()
-  if (config.claudeInChromeDefaultEnabled !== undefined) {
-    return config.claudeInChromeDefaultEnabled
+  if (config.openClaudeInChromeDefaultEnabled !== undefined) {
+    return config.openClaudeInChromeDefaultEnabled
   }
 
   return false

@@ -101,7 +101,7 @@ function ClaudeInChromeMenu(t0) {
             const newValue = !enabledByDefault;
             saveGlobalConfig(current => ({
               ...current,
-              claudeInChromeDefaultEnabled: newValue
+              openClaudeInChromeDefaultEnabled: newValue
             }));
             setEnabledByDefault(newValue);
           }
@@ -279,5 +279,5 @@ export const call = async function (onDone: (result?: string) => void): Promise<
   const config = getGlobalConfig();
   const isSubscriber = true;
   const isWSL = env.isWslEnvironment();
-  return <ClaudeInChromeMenu onDone={onDone} isExtensionInstalled={isExtensionInstalled} configEnabled={config.claudeInChromeDefaultEnabled} isClaudeAISubscriber={isSubscriber} isWSL={isWSL} />;
+  return <ClaudeInChromeMenu onDone={onDone} isExtensionInstalled={isExtensionInstalled} configEnabled={config.openClaudeInChromeDefaultEnabled} isClaudeAISubscriber={isSubscriber} isWSL={isWSL} />;
 };

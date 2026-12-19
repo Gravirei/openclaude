@@ -115,6 +115,6 @@ export function ClaudeInChromeOnboarding(t0) {
 function _temp(current) {
   return {
     ...current,
-    hasCompletedClaudeInChromeOnboarding: true
+    hasCompletedOpenClaudeInChromeOnboarding: true
   };
 }

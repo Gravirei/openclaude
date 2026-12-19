@@ -616,8 +616,8 @@ export type GlobalConfig = {
   officialMarketplaceAutoInstallNextRetryTime?: number // Earliest time to retry again
 
   // Claude in Chrome settings
-  hasCompletedClaudeInChromeOnboarding?: boolean // Whether Claude in Chrome onboarding has been shown
-  claudeInChromeDefaultEnabled?: boolean // Whether Claude in Chrome is enabled by default (undefined means platform default)
+  hasCompletedOpenClaudeInChromeOnboarding?: boolean // Whether Claude in Chrome onboarding has been shown
+  openClaudeInChromeDefaultEnabled?: boolean // Whether Claude in Chrome is enabled by default (undefined means platform default)
   cachedChromeExtensionInstalled?: boolean // Cached result of whether Chrome extension is installed
   browserExtensionId?: string // Chrome extension ID allowed to use the OpenClaude native host
 
@@ -847,8 +847,8 @@ export const GLOBAL_CONFIG_KEYS = [
   'inputNeededNotifEnabled',
   'agentPushNotifEnabled',
   'respectGitignore',
-  'claudeInChromeDefaultEnabled',
-  'hasCompletedClaudeInChromeOnboarding',
+  'openClaudeInChromeDefaultEnabled',
+  'hasCompletedOpenClaudeInChromeOnboarding',
   'browserExtensionId',
   'lspRecommendationDisabled',
   'lspRecommendationNeverPlugins',
