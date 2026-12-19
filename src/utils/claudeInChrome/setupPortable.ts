@@ -158,7 +158,7 @@ export async function detectExtensionInstallationPortable(
   }
 
   if (browserPaths.length === 0) {
-    log?.(`[Claude in Chrome] No browser paths to check`)
+    log?.(`[OpenClaude in Chrome] No browser paths to check`)
     return { isInstalled: false, browser: null }
   }
 
@@ -189,7 +189,7 @@ export async function detectExtensionInstallationPortable(
 
     if (profileDirs.length > 0) {
       log?.(
-        `[Claude in Chrome] Found ${browser} profiles: ${profileDirs.join(', ')}`,
+        `[OpenClaude in Chrome] Found ${browser} profiles: ${profileDirs.join(', ')}`,
       )
     }
 
@@ -206,7 +206,7 @@ export async function detectExtensionInstallationPortable(
         try {
           await readdir(extensionPath)
           log?.(
-            `[Claude in Chrome] Extension ${extensionId} found in ${browser} ${profile}`,
+            `[OpenClaude in Chrome] Extension ${extensionId} found in ${browser} ${profile}`,
           )
           return { isInstalled: true, browser }
         } catch {
@@ -216,7 +216,7 @@ export async function detectExtensionInstallationPortable(
     }
   }
 
-  log?.(`[Claude in Chrome] Extension not found in any browser`)
+  log?.(`[OpenClaude in Chrome] Extension not found in any browser`)
   return { isInstalled: false, browser: null }
 }
 
