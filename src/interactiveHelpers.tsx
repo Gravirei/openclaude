@@ -326,7 +326,7 @@ export async function showSetupScreens(root: Root, permissionMode: PermissionMod
     }
   }
 
-  // Show Chrome onboarding for first-time Claude in Chrome users
+  // Show Chrome onboarding for first-time OpenClaude in Chrome users
   if (openClaudeInChrome && !getGlobalConfig().hasCompletedOpenClaudeInChromeOnboarding) {
     const {
       OpenClaudeInChromeOnboarding

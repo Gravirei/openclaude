@@ -1534,7 +1534,7 @@ async function run(): Promise<CommanderCommand> {
       }
     }
 
-    // Extract Claude in Chrome option and enforce claude.ai subscriber access.
+    // Extract OpenClaude in Chrome option and enforce claude.ai subscriber access.
     const chromeOpts = options as {
       chrome?: boolean;
     };
@@ -1552,7 +1552,7 @@ async function run(): Promise<CommanderCommand> {
     if (openClaudeInChromeStartupMode === 'explicit') {
       const platform = getPlatform();
       try {
-        logEvent('tengu_claude_in_chrome_setup', {
+        logEvent('tengu_openclaude_in_chrome_setup', {
           platform: platform as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
         });
         const startupConfig = mergeOpenClaudeInChromeStartupConfig({
@@ -1566,7 +1566,7 @@ async function run(): Promise<CommanderCommand> {
         allowedTools.push(...startupConfig.allowedTools);
         appendSystemPrompt = startupConfig.appendSystemPrompt;
       } catch (error) {
-        logEvent('tengu_claude_in_chrome_setup_failed', {
+        logEvent('tengu_openclaude_in_chrome_setup_failed', {
           platform: platform as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
         });
         logForDebugging(`[OpenClaude in Chrome] Error: ${error}`);

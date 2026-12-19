@@ -118,7 +118,7 @@ type SyncCommandRunner = (
 }
 const failures: Failure[] = []
 const CHROME_SETUP_LOG_PREFIX =
-  '[Claude in Chrome] Setup launch configuration: '
+  '[OpenClaude in Chrome] Setup launch configuration: '
 function fail(scenario: string, problem: string): void {
   failures.push({ scenario, problem })
   console.error(`  ❌ [${scenario}] ${problem}`)

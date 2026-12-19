@@ -171,14 +171,14 @@ describe('clean-install verifier seams', () => {
       },
     }
     const output = [
-      '[DEBUG] [Claude in Chrome] Setup launch configuration: {truncated',
-      `[DEBUG] [Claude in Chrome] Setup launch configuration: ${JSON.stringify(launches)}`,
+      '[DEBUG] [OpenClaude in Chrome] Setup launch configuration: {truncated',
+      `[DEBUG] [OpenClaude in Chrome] Setup launch configuration: ${JSON.stringify(launches)}`,
     ].join('\n')
 
     expect(parseInstalledChromeSetupLaunches(output)).toEqual(launches)
     expect(
       parseInstalledChromeSetupLaunches(
-        '[DEBUG] [Claude in Chrome] Setup launch configuration: {truncated',
+        '[DEBUG] [OpenClaude in Chrome] Setup launch configuration: {truncated',
       ),
     ).toBeNull()
   })
@@ -317,7 +317,7 @@ exec '${process.execPath.replaceAll("'", `'"'"'`)}' '${target.replaceAll("'", `'
           return {
             status: 0,
             stdout: '',
-            stderr: `[DEBUG] [Claude in Chrome] Setup launch configuration: ${JSON.stringify(
+            stderr: `[DEBUG] [OpenClaude in Chrome] Setup launch configuration: ${JSON.stringify(
               {
                 nativeHost: {
                   command: process.execPath,
@@ -358,7 +358,7 @@ exec '${process.execPath.replaceAll("'", `'"'"'`)}' '${target.replaceAll("'", `'
   test('accepts an artifact-local setup receipt for the installed launcher', () => {
     const installedLauncher = join("/install O'Brien", 'bin', 'openclaude')
     const launches = parseInstalledChromeSetupLaunches(
-      `2026-08-22T00:00:00.000Z [DEBUG] [Claude in Chrome] Setup launch configuration: ${JSON.stringify(
+      `2026-08-22T00:00:00.000Z [DEBUG] [OpenClaude in Chrome] Setup launch configuration: ${JSON.stringify(
         {
           nativeHost: {
             command: process.execPath,

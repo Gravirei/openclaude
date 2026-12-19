@@ -1125,7 +1125,7 @@ export function Config({
         ...getGlobalConfig(),
         openClaudeInChromeDefaultEnabled: enabled_5
       });
-      logEvent('tengu_claude_in_chrome_setting_changed', {
+      logEvent('tengu_openclaude_in_chrome_setting_changed', {
         enabled: enabled_5
       });
     }

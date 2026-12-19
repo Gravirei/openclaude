@@ -615,9 +615,9 @@ export type GlobalConfig = {
   officialMarketplaceAutoInstallLastAttemptTime?: number // Timestamp of last attempt
   officialMarketplaceAutoInstallNextRetryTime?: number // Earliest time to retry again
 
-  // Claude in Chrome settings
-  hasCompletedOpenClaudeInChromeOnboarding?: boolean // Whether Claude in Chrome onboarding has been shown
-  openClaudeInChromeDefaultEnabled?: boolean // Whether Claude in Chrome is enabled by default (undefined means platform default)
+  // OpenClaude in Chrome settings
+  hasCompletedOpenClaudeInChromeOnboarding?: boolean // Whether OpenClaude in Chrome onboarding has been shown
+  openClaudeInChromeDefaultEnabled?: boolean // Whether OpenClaude in Chrome is enabled by default (undefined means platform default)
   cachedChromeExtensionInstalled?: boolean // Cached result of whether Chrome extension is installed
   browserExtensionId?: string // Chrome extension ID allowed to use the OpenClaude native host
 

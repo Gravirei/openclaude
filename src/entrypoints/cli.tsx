@@ -712,7 +712,7 @@ export async function main(
     return;
   }
   if (process.argv[2] === '--openclaude-in-chrome-mcp') {
-    profileCheckpoint('cli_claude_in_chrome_mcp_path');
+    profileCheckpoint('cli_openclaude_in_chrome_mcp_path');
     const {
       runOpenClaudeInChromeMcpServer
     } = await import('../utils/openClaudeInChrome/mcpServer.js');
