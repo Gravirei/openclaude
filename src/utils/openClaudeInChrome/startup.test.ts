@@ -57,7 +57,7 @@ test('isolated Claude-in-Chrome setup', async () => {
   }
 
   const setup = setupClaudeInChrome()
-  const chromeServer = setup.mcpConfig['claude-in-chrome']
+  const chromeServer = setup.mcpConfig['openclaude-in-chrome']
   expect(chromeServer?.type).toBe('stdio')
   if (chromeServer?.type !== 'stdio') {
     throw new Error('Expected the Claude-in-Chrome stdio server')
@@ -135,14 +135,14 @@ const existingMcpConfig: Record<string, ScopedMcpServerConfig> = {
 
 const setupResult = {
   mcpConfig: {
-    'claude-in-chrome': {
+    'openclaude-in-chrome': {
       type: 'stdio' as const,
       command: 'chrome-command',
       args: ['--chrome'],
       scope: 'dynamic' as const,
     },
   },
-  allowedTools: ['mcp__claude-in-chrome__tabs_context_mcp'],
+  allowedTools: ['mcp__openclaude-in-chrome__tabs_context_mcp'],
   systemPrompt: 'chrome system prompt',
 }
 
@@ -206,7 +206,7 @@ describe('mergeClaudeInChromeStartupConfig', () => {
 
     expect(Object.keys(merged.dynamicMcpConfig)).toEqual([
       'existing',
-      'claude-in-chrome',
+      'openclaude-in-chrome',
     ])
     expect(merged.allowedTools).toEqual(setupResult.allowedTools)
     expect(merged.appendSystemPrompt).toBe(
@@ -225,7 +225,7 @@ describe('mergeClaudeInChromeStartupConfig', () => {
 
     expect(Object.keys(merged.dynamicMcpConfig)).toEqual([
       'existing',
-      'claude-in-chrome',
+      'openclaude-in-chrome',
     ])
     expect(merged.allowedTools).toEqual([])
     expect(merged.appendSystemPrompt).toBe(

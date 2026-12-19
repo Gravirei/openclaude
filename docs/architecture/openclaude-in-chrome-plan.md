@@ -49,7 +49,7 @@ OpenClaude wrapper: <cli> --chrome-native-host
     ↕  socket / named pipe: /tmp/claude-mcp-browser-bridge-<user>/<pid>.sock
 Our MCP server (stdio subprocess or in-process linked transport)
     ↕  @modelcontextprotocol/sdk
-REPL + claude-in-chrome skill + custom tool rendering
+REPL + openclaude-in-chrome skill + custom tool rendering
 ```
 
 Permissions are enforced twice: in the extension service worker (site allowlist, per-tool

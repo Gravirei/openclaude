@@ -1,5 +1,5 @@
 /**
- * The claude-in-chrome skill is first-party and does not require a claude.ai
+ * The openclaude-in-chrome skill is first-party and does not require a claude.ai
  * subscription. It is enabled when interactive Chrome auto-enable eligibility
  * is present (or explicitly overridden for tests).
  */

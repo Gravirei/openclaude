@@ -1,17 +1,17 @@
 export const BASE_CHROME_PROMPT = `# OpenClaude in Chrome browser automation
 
-You have access to browser automation tools (mcp__claude-in-chrome__*) for interacting with web pages in Chrome. Follow these guidelines for effective browser automation.
+You have access to browser automation tools (mcp__openclaude-in-chrome__*) for interacting with web pages in Chrome. Follow these guidelines for effective browser automation.
 
 ## Console log debugging
 
-You can use mcp__claude-in-chrome__read_console_messages to read console output. Console output may be verbose. If you are looking for specific log entries, use the 'pattern' parameter with a regex-compatible pattern. This filters results efficiently and avoids overwhelming output. For example, use pattern: "[MyApp]" to filter for application-specific logs rather than reading all console output.
+You can use mcp__openclaude-in-chrome__read_console_messages to read console output. Console output may be verbose. If you are looking for specific log entries, use the 'pattern' parameter with a regex-compatible pattern. This filters results efficiently and avoids overwhelming output. For example, use pattern: "[MyApp]" to filter for application-specific logs rather than reading all console output.
 
 ## Alerts and dialogs
 
-IMPORTANT: Do not trigger JavaScript alerts, confirms, prompts, or browser modal dialogs through your actions. These browser dialogs block all further browser events and will prevent the extension from receiving any subsequent commands. Instead, when possible, use console.log for debugging and then use the mcp__claude-in-chrome__read_console_messages tool to read those log messages. If a page has dialog-triggering elements:
+IMPORTANT: Do not trigger JavaScript alerts, confirms, prompts, or browser modal dialogs through your actions. These browser dialogs block all further browser events and will prevent the extension from receiving any subsequent commands. Instead, when possible, use console.log for debugging and then use the mcp__openclaude-in-chrome__read_console_messages tool to read those log messages. If a page has dialog-triggering elements:
 1. Avoid clicking buttons or links that may trigger alerts (e.g., "Delete" buttons with confirmation dialogs)
 2. If you must interact with such elements, warn the user first that this may interrupt the session
-3. Use mcp__claude-in-chrome__javascript_tool to check for and dismiss any existing dialogs before proceeding
+3. Use mcp__openclaude-in-chrome__javascript_tool to check for and dismiss any existing dialogs before proceeding
 
 If you accidentally trigger a dialog and lose responsiveness, inform the user they need to manually dismiss it in the browser.
 
@@ -29,11 +29,11 @@ Explain what you attempted, what went wrong, and ask how the user would like to 
 
 ## Tab context and session startup
 
-IMPORTANT: At the start of each browser automation session, call mcp__claude-in-chrome__tabs_context_mcp first to get information about the user's current browser tabs. Use this context to understand what the user might want to work with before creating new tabs.
+IMPORTANT: At the start of each browser automation session, call mcp__openclaude-in-chrome__tabs_context_mcp first to get information about the user's current browser tabs. Use this context to understand what the user might want to work with before creating new tabs.
 
 Never reuse tab IDs from a previous/other session. Follow these guidelines:
 1. Only reuse an existing tab if the user explicitly asks to work with it
-2. Otherwise, create a new tab with mcp__claude-in-chrome__tabs_create_mcp
+2. Otherwise, create a new tab with mcp__openclaude-in-chrome__tabs_create_mcp
 3. If a tool returns an error indicating the tab doesn't exist or is invalid, call tabs_context_mcp to get fresh tab IDs
 4. When a tab is closed by the user or a navigation error occurs, call tabs_context_mcp to see what tabs are available`
 
@@ -44,13 +44,13 @@ Never reuse tab IDs from a previous/other session. Follow these guidelines:
  */
 export const CHROME_TOOL_SEARCH_INSTRUCTIONS = `**IMPORTANT: Before using any chrome browser tools, you MUST first load them using ToolSearch.**
 
-Chrome browser tools are MCP tools that require loading before use. Before calling any mcp__claude-in-chrome__* tool:
-1. Use ToolSearch with \`select:mcp__claude-in-chrome__<tool_name>\` to load the specific tool
+Chrome browser tools are MCP tools that require loading before use. Before calling any mcp__openclaude-in-chrome__* tool:
+1. Use ToolSearch with \`select:mcp__openclaude-in-chrome__<tool_name>\` to load the specific tool
 2. Then call the tool
 
 For example, to get tab context:
-1. First: ToolSearch with query "select:mcp__claude-in-chrome__tabs_context_mcp"
-2. Then: Call mcp__claude-in-chrome__tabs_context_mcp`
+1. First: ToolSearch with query "select:mcp__openclaude-in-chrome__tabs_context_mcp"
+2. Then: Call mcp__openclaude-in-chrome__tabs_context_mcp`
 
 /**
  * Get the base chrome system prompt (without tool search instructions).
@@ -65,11 +65,11 @@ export function getChromeSystemPrompt(): string {
  * Minimal hint about Claude in Chrome skill availability. This is injected at startup when the extension is installed
  * to guide the model to invoke the skill before using the MCP tools.
  */
-export const CLAUDE_IN_CHROME_SKILL_HINT = `**Browser Automation**: Chrome browser tools are available via the "claude-in-chrome" skill. CRITICAL: Before using any mcp__claude-in-chrome__* tools, invoke the skill by calling the Skill tool with skill: "claude-in-chrome". The skill provides browser automation instructions and enables the tools.`
+export const CLAUDE_IN_CHROME_SKILL_HINT = `**Browser Automation**: Chrome browser tools are available via the "openclaude-in-chrome" skill. CRITICAL: Before using any mcp__openclaude-in-chrome__* tools, invoke the skill by calling the Skill tool with skill: "openclaude-in-chrome". The skill provides browser automation instructions and enables the tools.`
 
 /**
  * Variant when the built-in WebBrowser tool is also available — steer
  * dev-loop tasks to WebBrowser and reserve the extension for the user's
  * authenticated Chrome (logged-in sites, OAuth, computer-use).
  */
-export const CLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER = `**Browser Automation**: Use WebBrowser for development (dev servers, JS eval, console, screenshots). Use claude-in-chrome for the user's real Chrome when you need logged-in sessions, OAuth, or computer-use — invoke Skill(skill: "claude-in-chrome") before any mcp__claude-in-chrome__* tool.`
+export const CLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER = `**Browser Automation**: Use WebBrowser for development (dev servers, JS eval, console, screenshots). Use openclaude-in-chrome for the user's real Chrome when you need logged-in sessions, OAuth, or computer-use — invoke Skill(skill: "openclaude-in-chrome") before any mcp__openclaude-in-chrome__* tool.`

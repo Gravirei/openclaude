@@ -114,7 +114,7 @@ function renderChromeToolUseMessage(input: Record<string, unknown>, toolName: Ch
 }
 
 /**
- * Custom tool result message rendering for claude-in-chrome tools.
+ * Custom tool result message rendering for openclaude-in-chrome tools.
  * Shows a brief summary for successful results. Errors are handled by
  * the default renderToolUseErrorMessage when is_error is set.
  */

@@ -45,7 +45,7 @@ for (const interactive of [false, true]) {
       ])
       expect(exit, stderr).toBe(0)
       const result = JSON.parse(stdout)
-      expect(result.names.includes('claude-in-chrome')).toBe(interactive)
+      expect(result.names.includes('openclaude-in-chrome')).toBe(interactive)
       expect(result.names).toContain('simplify')
       expect(result.names).toContain('pdf')
       expect(basename(dirname(result.root))).toBe(interactive ? 'test-version' : 'development')

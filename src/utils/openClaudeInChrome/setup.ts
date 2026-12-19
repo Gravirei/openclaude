@@ -102,7 +102,7 @@ export function setupClaudeInChrome(): {
   const isNativeBuild = isInBundledMode()
   const launches = resolveClaudeInChromeLaunches({ isNativeBuild })
   const allowedTools = BROWSER_TOOLS.map(
-    tool => `mcp__claude-in-chrome__${tool.name}`,
+    tool => `mcp__openclaude-in-chrome__${tool.name}`,
   )
 
   const env: Record<string, string> = {}
