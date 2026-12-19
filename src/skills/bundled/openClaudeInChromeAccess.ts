@@ -3,20 +3,20 @@
  * subscription. It is enabled when interactive Chrome auto-enable eligibility
  * is present (or explicitly overridden for tests).
  */
-export function shouldEnableClaudeInChromeSkill(options?: {
+export function shouldEnableOpenClaudeInChromeSkill(options?: {
   autoEnabled?: boolean
-  hasClaudeInChromeAccess?: boolean
+  hasOpenClaudeInChromeAccess?: boolean
 }): boolean {
   const autoEnabled =
-    options?.autoEnabled ?? defaultShouldAutoEnableClaudeInChrome()
-  const hasClaudeInChromeAccess = options?.hasClaudeInChromeAccess ?? true
-  return autoEnabled && hasClaudeInChromeAccess
+    options?.autoEnabled ?? defaultShouldAutoEnableOpenClaudeInChrome()
+  const hasOpenClaudeInChromeAccess = options?.hasOpenClaudeInChromeAccess ?? true
+  return autoEnabled && hasOpenClaudeInChromeAccess
 }
 
-function defaultShouldAutoEnableClaudeInChrome(): boolean {
+function defaultShouldAutoEnableOpenClaudeInChrome(): boolean {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { shouldAutoEnableClaudeInChrome } = require(
+  const { shouldAutoEnableOpenClaudeInChrome } = require(
     '../../utils/openClaudeInChrome/setup.js',
   ) as typeof import('../../utils/openClaudeInChrome/setup.js')
-  return shouldAutoEnableClaudeInChrome()
+  return shouldAutoEnableOpenClaudeInChrome()
 }

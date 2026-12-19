@@ -8,7 +8,7 @@ import {
 import { initializeAnalyticsSink } from '../../services/analytics/sink.js'
 import { enableConfigs, getGlobalConfig, saveGlobalConfig } from '../config.js'
 import { logForDebugging } from '../debug.js'
-import { createClaudeForChromeMcpServer } from './browser/index.js'
+import { createOpenClaudeInChromeMcpServer } from './browser/index.js'
 import type {
   BrowserContext,
   Logger,
@@ -115,10 +115,10 @@ export function createChromeContext(
   }
 }
 
-export async function runClaudeInChromeMcpServer(): Promise<void> {
+export async function runOpenClaudeInChromeMcpServer(): Promise<void> {
   enableConfigs()
   initializeAnalyticsSink()
-  const server = createClaudeForChromeMcpServer(createChromeContext())
+  const server = createOpenClaudeInChromeMcpServer(createChromeContext())
   const transport = new StdioServerTransport()
 
   // Exit when the parent process dies (stdin closes). Flush analytics first.

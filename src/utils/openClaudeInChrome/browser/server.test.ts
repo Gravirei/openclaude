@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod/v4'
 import { createLinkedTransportPair } from '../../../services/mcp/InProcessTransport.js'
-import { createClaudeForChromeMcpServer } from './server.js'
+import { createOpenClaudeInChromeMcpServer } from './server.js'
 import { decodeFrames, encodeFrame } from './protocol.js'
 import type { BrowserContext, Logger } from './types.js'
 
@@ -95,7 +95,7 @@ describe.skipIf(process.platform === 'win32')('browser MCP server', () => {
 
   async function connectClient(socketPath: string) {
     const { context, events } = makeContext(socketPath)
-    const mcpServer = createClaudeForChromeMcpServer(context)
+    const mcpServer = createOpenClaudeInChromeMcpServer(context)
     const [clientTransport, serverTransport] = createLinkedTransportPair()
     await mcpServer.connect(serverTransport)
     const client = new Client({ name: 'test', version: '1.0.0' })

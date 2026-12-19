@@ -5,7 +5,7 @@ import { Dialog } from '../../components/design-system/Dialog.js';
 import { Box, Text } from '../../ink.js';
 import { useAppState } from '../../state/AppState.js';
 import { openBrowser } from '../../utils/browser.js';
-import { CLAUDE_IN_CHROME_MCP_SERVER_NAME, openInChrome } from '../../utils/openClaudeInChrome/common.js';
+import { OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME, openInChrome } from '../../utils/openClaudeInChrome/common.js';
 import { isChromeExtensionInstalled } from '../../utils/openClaudeInChrome/setup.js';
 import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js';
 import { env } from '../../utils/env.js';
@@ -21,7 +21,7 @@ type Props = {
   isClaudeAISubscriber: boolean;
   isWSL: boolean;
 };
-function ClaudeInChromeMenu(t0) {
+function OpenClaudeInChromeMenu(t0) {
   const $ = _c(41);
   const {
     onDone,
@@ -269,7 +269,7 @@ function _temp3(k_1) {
   return k_1 + 1;
 }
 function _temp2(c) {
-  return c.name === CLAUDE_IN_CHROME_MCP_SERVER_NAME;
+  return c.name === OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME;
 }
 function _temp(s) {
   return s.mcp.clients;
@@ -279,5 +279,5 @@ export const call = async function (onDone: (result?: string) => void): Promise<
   const config = getGlobalConfig();
   const isSubscriber = true;
   const isWSL = env.isWslEnvironment();
-  return <ClaudeInChromeMenu onDone={onDone} isExtensionInstalled={isExtensionInstalled} configEnabled={config.openClaudeInChromeDefaultEnabled} isClaudeAISubscriber={isSubscriber} isWSL={isWSL} />;
+  return <OpenClaudeInChromeMenu onDone={onDone} isExtensionInstalled={isExtensionInstalled} configEnabled={config.openClaudeInChromeDefaultEnabled} isClaudeAISubscriber={isSubscriber} isWSL={isWSL} />;
 };

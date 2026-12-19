@@ -1,24 +1,24 @@
 import type { ScopedMcpServerConfig } from '../../services/mcp/types.js'
 import {
-  CLAUDE_IN_CHROME_SKILL_HINT,
-  CLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER,
+  OPENCLAUDE_IN_CHROME_SKILL_HINT,
+  OPENCLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER,
 } from './prompt.js'
-import type { setupClaudeInChrome } from './setup.js'
+import type { setupOpenClaudeInChrome } from './setup.js'
 
-type ClaudeInChromeSetupResult = ReturnType<typeof setupClaudeInChrome>
+type OpenClaudeInChromeSetupResult = ReturnType<typeof setupOpenClaudeInChrome>
 
-export type ClaudeInChromeStartupMode = 'disabled' | 'explicit' | 'auto'
+export type OpenClaudeInChromeStartupMode = 'disabled' | 'explicit' | 'auto'
 
-export function resolveClaudeInChromeStartupMode({
+export function resolveOpenClaudeInChromeStartupMode({
   explicitEnabled,
   autoEnabled,
-  hasClaudeInChromeAccess,
+  hasOpenClaudeInChromeAccess,
 }: {
   explicitEnabled: boolean
   autoEnabled: boolean
-  hasClaudeInChromeAccess: boolean
-}): ClaudeInChromeStartupMode {
-  if (!hasClaudeInChromeAccess) {
+  hasOpenClaudeInChromeAccess: boolean
+}): OpenClaudeInChromeStartupMode {
+  if (!hasOpenClaudeInChromeAccess) {
     return 'disabled'
   }
   if (explicitEnabled) {
@@ -30,15 +30,15 @@ export function resolveClaudeInChromeStartupMode({
   return 'disabled'
 }
 
-export function mergeClaudeInChromeStartupConfig({
+export function mergeOpenClaudeInChromeStartupConfig({
   mode,
   setupResult,
   dynamicMcpConfig,
   appendSystemPrompt,
   hasWebBrowserTool,
 }: {
-  mode: Exclude<ClaudeInChromeStartupMode, 'disabled'>
-  setupResult: ClaudeInChromeSetupResult
+  mode: Exclude<OpenClaudeInChromeStartupMode, 'disabled'>
+  setupResult: OpenClaudeInChromeSetupResult
   dynamicMcpConfig: Record<string, ScopedMcpServerConfig>
   appendSystemPrompt?: string
   hasWebBrowserTool: boolean
@@ -63,8 +63,8 @@ export function mergeClaudeInChromeStartupConfig({
   }
 
   const hint = hasWebBrowserTool
-    ? CLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER
-    : CLAUDE_IN_CHROME_SKILL_HINT
+    ? OPENCLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER
+    : OPENCLAUDE_IN_CHROME_SKILL_HINT
 
   return {
     dynamicMcpConfig: nextDynamicMcpConfig,

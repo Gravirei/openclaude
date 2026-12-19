@@ -9,7 +9,7 @@ import { execFileNoThrow } from '../execFileNoThrow.js'
 import { getPlatform } from '../platform.js'
 import { which } from '../which.js'
 
-export const CLAUDE_IN_CHROME_MCP_SERVER_NAME = 'openclaude-in-chrome'
+export const OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME = 'openclaude-in-chrome'
 
 // Re-export ChromiumBrowser type for setup.ts
 export type { ChromiumBrowser } from './setupPortable.js'
@@ -408,21 +408,21 @@ export async function detectAvailableBrowser(): Promise<ChromiumBrowser | null> 
   return null
 }
 
-export function isClaudeInChromeMCPServer(name: string): boolean {
-  return normalizeNameForMCP(name) === CLAUDE_IN_CHROME_MCP_SERVER_NAME
+export function isOpenClaudeInChromeMCPServer(name: string): boolean {
+  return normalizeNameForMCP(name) === OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME
 }
 
 const MAX_TRACKED_TABS = 200
 const trackedTabIds = new Set<number>()
 
-export function trackClaudeInChromeTabId(tabId: number): void {
+export function trackOpenClaudeInChromeTabId(tabId: number): void {
   if (trackedTabIds.size >= MAX_TRACKED_TABS && !trackedTabIds.has(tabId)) {
     trackedTabIds.clear()
   }
   trackedTabIds.add(tabId)
 }
 
-export function isTrackedClaudeInChromeTabId(tabId: number): boolean {
+export function isTrackedOpenClaudeInChromeTabId(tabId: number): boolean {
   return trackedTabIds.has(tabId)
 }
 

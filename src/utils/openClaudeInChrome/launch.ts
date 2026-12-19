@@ -12,7 +12,7 @@ type ProcessLaunch = {
   requiredEntrypoint?: string
 }
 
-export function resolveClaudeInChromeLaunches({
+export function resolveOpenClaudeInChromeLaunches({
   isNativeBuild,
   execPath = process.execPath,
   cliEntrypoint,

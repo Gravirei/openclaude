@@ -35,7 +35,7 @@ Non-goals:
 | `src/commands/chrome/chrome.tsx`, `OpenClaudeInChromeOnboarding.tsx`, `useChromeExtensionNotification.tsx` | **Keep/modify.** Rebrand URLs/copy and enablement checks. |
 | `src/services/mcp/client.ts` (in-process path, ~1806-1825) | **Keep.** Point the import at the local server module. |
 | `src/utils/attachments.ts`, `src/services/api/claude.ts` | **Keep.** ToolSearch instruction injection stays valid. |
-| `@ant/claude-for-chrome-mcp` | **Replace** with a local module providing `BROWSER_TOOLS` + `createClaudeForChromeMcpServer`. |
+| `@ant/claude-for-chrome-mcp` | **Replace** with a local module providing `BROWSER_TOOLS` + `createOpenClaudeInChromeMcpServer`. |
 | `src/utils/openClaudeInChrome/mcpServer.ts` | **Modify.** Drop bridge/OAuth/lightning; keep context glue (permission mode, pairing, allowlisted analytics, disconnect guidance). |
 | `src/hooks/usePromptsFromOpenClaudeInChrome.tsx` | **Restore.** The notification effect is stripped by a build-time `external !== 'ant'` gate; recover it from the embedded sourcemap and gate on our own enablement. |
 | `scripts/build.ts` stub list, `src/optionalModules.d.ts` ambient module, `@ant` mocks in tests | **Delete.** |
@@ -86,7 +86,7 @@ Exit: issue filed and decisions recorded.
 
 - Add `src/utils/openClaudeInChrome/browser/tools.ts`: `BROWSER_TOOLS`, zod input schemas,
   shared `ChromeToolName` type (move it out of `toolRendering.tsx`).
-- Add `src/utils/openClaudeInChrome/browser/server.ts`: `createClaudeForChromeMcpServer(context)`
+- Add `src/utils/openClaudeInChrome/browser/server.ts`: `createOpenClaudeInChromeMcpServer(context)`
   using the already-present `@modelcontextprotocol/sdk` (v1.32.1); correlate requests with
   `tool_response` messages on the socket; reuse the disconnect guidance text.
 - Add `src/utils/openClaudeInChrome/browser/context.ts`: keep the context shape consumed by
@@ -118,7 +118,7 @@ Exit: extension connects and one tool round-trip succeeds.
 - `setup.ts`: local `BROWSER_TOOLS`, new native host ID/origins, own reconnect/permission
   URLs, gate on config opt-in (`--chrome` / env / config) instead of
   `isClaudeAISubscriber()`.
-- `main.tsx`: change `resolveClaudeInChromeStartupMode()` inputs; keep explicit/auto
+- `main.tsx`: change `resolveOpenClaudeInChromeStartupMode()` inputs; keep explicit/auto
   semantics and the reserved MCP name check.
 - `mcpServer.ts`: local server factory; delete bridge, OAuth and lightning paths.
 - `services/mcp/client.ts`: keep in-process transport, change import only.

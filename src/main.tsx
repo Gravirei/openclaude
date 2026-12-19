@@ -132,8 +132,8 @@ import { getActiveAgentsFromList, getAgentDefinitionsWithOverrides, isBuiltInAge
 import type { LogOption } from './types/logs.js';
 import type { Message as MessageType } from './types/message.js';
 import { assertMinVersion } from './utils/autoUpdater.js';
-import { setupClaudeInChrome, shouldAutoEnableClaudeInChrome, shouldEnableClaudeInChrome, waitForClaudeInChromeSetup } from './utils/openClaudeInChrome/setup.js';
-import { mergeClaudeInChromeStartupConfig, resolveClaudeInChromeStartupMode } from './utils/openClaudeInChrome/startup.js';
+import { setupOpenClaudeInChrome, shouldAutoEnableOpenClaudeInChrome, shouldEnableOpenClaudeInChrome, waitForOpenClaudeInChromeSetup } from './utils/openClaudeInChrome/setup.js';
+import { mergeOpenClaudeInChromeStartupConfig, resolveOpenClaudeInChromeStartupMode } from './utils/openClaudeInChrome/startup.js';
 import { getContextWindowForModel } from './utils/context.js';
 import { loadConversationForResume } from './utils/conversationRecovery.js';
 import { buildDeepLinkBanner } from './utils/deepLink/banner.js';
@@ -181,7 +181,7 @@ import { excludeCommandsByServer, excludeResourcesByServer } from 'src/services/
 import { isXaaEnabled } from 'src/services/mcp/xaaIdpLogin.js';
 import { getRelevantTips } from 'src/services/tips/tipRegistry.js';
 import { logContextMetrics } from 'src/utils/api.js';
-import { CLAUDE_IN_CHROME_MCP_SERVER_NAME, isClaudeInChromeMCPServer } from 'src/utils/openClaudeInChrome/common.js';
+import { OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME, isOpenClaudeInChromeMCPServer } from 'src/utils/openClaudeInChrome/common.js';
 import { registerCleanup } from 'src/utils/cleanupRegistry.js';
 import { createEmptyAttributionState } from 'src/utils/commitAttribution.js';
 import { countConcurrentSessions, registerSession, updateSessionName } from 'src/utils/concurrentSessions.js';
@@ -1484,8 +1484,8 @@ async function run(): Promise<CommanderCommand> {
         // built-in names — skip reserved-name checks for type:'sdk'.
         const nonSdkConfigNames = Object.entries(allConfigs).filter(([, config]) => config.type !== 'sdk').map(([name]) => name);
         let reservedNameError: string | null = null;
-        if (nonSdkConfigNames.some(isClaudeInChromeMCPServer)) {
-          reservedNameError = `Invalid MCP configuration: "${CLAUDE_IN_CHROME_MCP_SERVER_NAME}" is a reserved MCP name.`;
+        if (nonSdkConfigNames.some(isOpenClaudeInChromeMCPServer)) {
+          reservedNameError = `Invalid MCP configuration: "${OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME}" is a reserved MCP name.`;
         } else if (feature('CHICAGO_MCP')) {
           const {
             isComputerUseMCPServer,
@@ -1540,24 +1540,24 @@ async function run(): Promise<CommanderCommand> {
     };
     // Store the explicit CLI flag so teammates can inherit it
     setChromeFlagOverride(chromeOpts.chrome);
-    const claudeInChromeStartupMode = resolveClaudeInChromeStartupMode({
-      explicitEnabled: shouldEnableClaudeInChrome(chromeOpts.chrome),
-      autoEnabled: shouldAutoEnableClaudeInChrome(),
+    const openClaudeInChromeStartupMode = resolveOpenClaudeInChromeStartupMode({
+      explicitEnabled: shouldEnableOpenClaudeInChrome(chromeOpts.chrome),
+      autoEnabled: shouldAutoEnableOpenClaudeInChrome(),
       // Browser automation is a first-party feature; it does not require a
       // claude.ai subscription. Explicit flags and config opt-outs are handled
-      // by shouldEnableClaudeInChrome / shouldAutoEnableClaudeInChrome.
-      hasClaudeInChromeAccess: true
+      // by shouldEnableOpenClaudeInChrome / shouldAutoEnableOpenClaudeInChrome.
+      hasOpenClaudeInChromeAccess: true
     });
-    const enableClaudeInChrome = claudeInChromeStartupMode === 'explicit';
-    if (claudeInChromeStartupMode === 'explicit') {
+    const enableOpenClaudeInChrome = openClaudeInChromeStartupMode === 'explicit';
+    if (openClaudeInChromeStartupMode === 'explicit') {
       const platform = getPlatform();
       try {
         logEvent('tengu_claude_in_chrome_setup', {
           platform: platform as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
         });
-        const startupConfig = mergeClaudeInChromeStartupConfig({
-          mode: claudeInChromeStartupMode,
-          setupResult: setupClaudeInChrome(),
+        const startupConfig = mergeOpenClaudeInChromeStartupConfig({
+          mode: openClaudeInChromeStartupMode,
+          setupResult: setupOpenClaudeInChrome(),
           dynamicMcpConfig,
           appendSystemPrompt,
           hasWebBrowserTool: feature('WEB_BROWSER_TOOL') && typeof Bun !== 'undefined' && 'WebView' in Bun
@@ -1575,11 +1575,11 @@ async function run(): Promise<CommanderCommand> {
         console.error(`Error: Failed to run with OpenClaude in Chrome.`);
         process.exit(1);
       }
-    } else if (claudeInChromeStartupMode === 'auto') {
+    } else if (openClaudeInChromeStartupMode === 'auto') {
       try {
-        const startupConfig = mergeClaudeInChromeStartupConfig({
-          mode: claudeInChromeStartupMode,
-          setupResult: setupClaudeInChrome(),
+        const startupConfig = mergeOpenClaudeInChromeStartupConfig({
+          mode: openClaudeInChromeStartupMode,
+          setupResult: setupOpenClaudeInChrome(),
           dynamicMcpConfig,
           appendSystemPrompt,
           hasWebBrowserTool: feature('WEB_BROWSER_TOOL') && typeof Bun !== 'undefined' && 'WebView' in Bun
@@ -2237,7 +2237,7 @@ async function run(): Promise<CommanderCommand> {
         event: 'startup' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
         durationMs: Math.round(process.uptime() * 1000)
       });
-      const onboardingShown = await showSetupScreens(root, permissionMode, allowDangerouslySkipPermissions, commands, enableClaudeInChrome, devChannels);
+      const onboardingShown = await showSetupScreens(root, permissionMode, allowDangerouslySkipPermissions, commands, enableOpenClaudeInChrome, devChannels);
       if (onboardingShown && process.exitCode === undefined) {
         // The CLI printed only the logo before onboarding. Clear the last
         // setup dialog and fill in the provider details before the REPL opens.
@@ -2599,7 +2599,7 @@ async function run(): Promise<CommanderCommand> {
       await processSessionStartHooks('startup', {
         forceSyncExecution: true
       });
-      await waitForClaudeInChromeSetup();
+      await waitForOpenClaudeInChromeSetup();
       gracefulShutdownSync(0);
       return;
     }

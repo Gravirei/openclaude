@@ -48,7 +48,7 @@ function toCallToolResult(payload: ToolResultPayload): CallToolResult {
  * factory. Exposes our own browser tools and relays calls to the Chrome
  * extension through the native messaging host socket.
  */
-export function createClaudeForChromeMcpServer(
+export function createOpenClaudeInChromeMcpServer(
   context: BrowserContext,
 ): Server {
   const bridge = new BrowserBridgeClient(
@@ -62,7 +62,7 @@ export function createClaudeForChromeMcpServer(
     context.logger.debug(
       `[OpenClaude in Chrome] extension notification: ${notification.method}`,
     )
-    // Relay to the MCP client so usePromptsFromClaudeInChrome can enqueue it.
+    // Relay to the MCP client so usePromptsFromOpenClaudeInChrome can enqueue it.
     void server?.notification({
       method: notification.method,
       params: notification.params as Record<string, unknown> | undefined,

@@ -1,7 +1,7 @@
 import { Text } from '../ink.js'
 import {
   isChromeExtensionInstalled,
-  shouldEnableClaudeInChrome,
+  shouldEnableOpenClaudeInChrome,
 } from '../utils/openClaudeInChrome/setup.js'
 import { useStartupNotification } from './notifs/useStartupNotification.js'
 
@@ -19,7 +19,7 @@ export function useChromeExtensionNotification(): void {
 
 async function checkExtension() {
   const chromeFlag = getChromeFlag()
-  if (!shouldEnableClaudeInChrome(chromeFlag)) return null
+  if (!shouldEnableOpenClaudeInChrome(chromeFlag)) return null
 
   const installed = await isChromeExtensionInstalled()
   if (!installed) {

@@ -288,7 +288,7 @@ async function handleTool(method, params) {
 }
 
 // Prompt notifications from the popup are forwarded over native messaging;
-// the CLI's usePromptsFromClaudeInChrome hook enqueues them as user prompts.
+// the CLI's usePromptsFromOpenClaudeInChrome hook enqueues them as user prompts.
 function sendPrompt(prompt, tabId) {
   if (!nativePort) throw new Error('Native host is not connected')
   nativePort.postMessage({

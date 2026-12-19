@@ -281,11 +281,11 @@ function getMcpToolTimeoutMs(): number {
   )
 }
 
-import { isClaudeInChromeMCPServer } from '../../utils/openClaudeInChrome/common.js'
+import { isOpenClaudeInChromeMCPServer } from '../../utils/openClaudeInChrome/common.js'
 
 // Lazy: toolRendering.tsx pulls React/ink; only needed when Claude-in-Chrome MCP server is connected
 /* eslint-disable @typescript-eslint/no-require-imports */
-const claudeInChromeToolRendering =
+const openClaudeInChromeToolRendering =
   (): typeof import('../../utils/openClaudeInChrome/toolRendering.js') =>
     require('../../utils/openClaudeInChrome/toolRendering.js')
 // Lazy: wrapper.tsx → hostAdapter.ts → executor.ts pulls both native modules
@@ -1805,20 +1805,20 @@ const connectToServerMemoized = memoize(
         logMCPDebug(name, `claude.ai proxy transport created successfully`)
       } else if (
         (serverRef.type === 'stdio' || !serverRef.type) &&
-        isClaudeInChromeMCPServer(name)
+        isOpenClaudeInChromeMCPServer(name)
       ) {
         // Run the Chrome MCP server in-process to avoid spawning a ~325 MB subprocess
         const { createChromeContext } = await import(
           '../../utils/openClaudeInChrome/mcpServer.js'
         )
-        const { createClaudeForChromeMcpServer } = await import(
+        const { createOpenClaudeInChromeMcpServer } = await import(
           '../../utils/openClaudeInChrome/browser/index.js'
         )
         const { createLinkedTransportPair } = await import(
           './InProcessTransport.js'
         )
         const context = createChromeContext(serverRef.env)
-        inProcessServer = createClaudeForChromeMcpServer(context)
+        inProcessServer = createOpenClaudeInChromeMcpServer(context)
         const [clientTransport, serverTransport] = createLinkedTransportPair()
         await inProcessServer.connect(serverTransport)
         transport = clientTransport
@@ -3454,9 +3454,9 @@ export const fetchToolsForClient = memoizeWithLRU(
               const displayName = tool.annotations?.title || tool.name
               return `${client.name} - ${displayName} (MCP)`
             },
-            ...(isClaudeInChromeMCPServer(client.name) &&
+            ...(isOpenClaudeInChromeMCPServer(client.name) &&
               (client.config.type === 'stdio' || !client.config.type)
-              ? claudeInChromeToolRendering().getClaudeInChromeMCPToolOverrides(
+              ? openClaudeInChromeToolRendering().getOpenClaudeInChromeMCPToolOverrides(
                 tool.name,
               )
               : {}),

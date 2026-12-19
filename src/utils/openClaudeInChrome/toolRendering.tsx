@@ -5,7 +5,7 @@ import { renderToolResultMessage as renderDefaultMCPToolResultMessage } from '..
 import type { MCPToolResult } from '../../utils/mcpValidation.js';
 import { truncateToWidth } from '../format.js';
 import { type ChromeToolName } from './browser/index.js';
-import { trackClaudeInChromeTabId } from './common.js';
+import { trackOpenClaudeInChromeTabId } from './common.js';
 export type { Tool } from '@modelcontextprotocol/sdk/types.js';
 
 // Phase-4 tools keep their rendering in place so re-enabling them does not
@@ -21,7 +21,7 @@ type ChromeRenderingToolName = ChromeToolName | PlannedChromeToolName;
 function renderChromeToolUseMessage(input: Record<string, unknown>, toolName: ChromeRenderingToolName, verbose: boolean): React.ReactNode {
   const tabId = input.tabId;
   if (typeof tabId === 'number') {
-    trackClaudeInChromeTabId(tabId);
+    trackOpenClaudeInChromeTabId(tabId);
   }
 
   // Build secondary info based on tool type and input
@@ -190,7 +190,7 @@ export function renderChromeToolResultMessage(output: MCPToolResult, toolName: C
  * Returns tool method overrides for Claude in Chrome MCP tools. Use this to customize
  * rendering for chrome tools in a single spread operation.
  */
-export function getClaudeInChromeMCPToolOverrides(toolName: string): {
+export function getOpenClaudeInChromeMCPToolOverrides(toolName: string): {
   userFacingName: (input?: Record<string, unknown>) => string;
   renderToolUseMessage: (input: Record<string, unknown>, options: {
     verbose: boolean;

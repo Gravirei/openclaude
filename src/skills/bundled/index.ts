@@ -1,7 +1,7 @@
 import { feature } from 'bun:bundle'
 import { getIsInteractive } from '../../bootstrap/state.js'
 import { registerBatchSkill } from './batch.js'
-import { shouldEnableClaudeInChromeSkill } from './openClaudeInChromeAccess.js'
+import { shouldEnableOpenClaudeInChromeSkill } from './openClaudeInChromeAccess.js'
 import { registerDebugSkill } from './debug.js'
 import { registerKeybindingsSkill } from './keybindings.js'
 import { registerLoopSkill } from './loop.js'
@@ -65,10 +65,10 @@ export function initBundledSkills(): void {
   }
   // Management subcommands also register bundled skills. Chrome is only
   // auto-enabled in interactive sessions and requires an optional package.
-  if (getIsInteractive() && shouldEnableClaudeInChromeSkill()) {
+  if (getIsInteractive() && shouldEnableOpenClaudeInChromeSkill()) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { registerClaudeInChromeSkill } = require('./openClaudeInChrome.js')
-    registerClaudeInChromeSkill()
+    const { registerOpenClaudeInChromeSkill } = require('./openClaudeInChrome.js')
+    registerOpenClaudeInChromeSkill()
   }
   if (feature('RUN_SKILL_GENERATOR')) {
     /* eslint-disable @typescript-eslint/no-require-imports */

@@ -11,7 +11,7 @@ const CHROME_PERMISSIONS_URL = 'https://github.com/Twigpine/openclaude/blob/main
 type Props = {
   onDone(): void;
 };
-export function ClaudeInChromeOnboarding(t0) {
+export function OpenClaudeInChromeOnboarding(t0) {
   const $ = _c(20);
   const {
     onDone

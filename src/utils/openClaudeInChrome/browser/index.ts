@@ -1,4 +1,4 @@
-export { createClaudeForChromeMcpServer } from './server.js'
+export { createOpenClaudeInChromeMcpServer } from './server.js'
 export {
   BROWSER_TOOLS,
   getBrowserTool,

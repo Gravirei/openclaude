@@ -1,26 +1,26 @@
 import { describe, expect, test } from 'bun:test'
-import { shouldEnableClaudeInChromeSkill } from './openClaudeInChromeAccess.js'
+import { shouldEnableOpenClaudeInChromeSkill } from './openClaudeInChromeAccess.js'
 
-describe('shouldEnableClaudeInChromeSkill', () => {
+describe('shouldEnableOpenClaudeInChromeSkill', () => {
   test('requires both auto-enable eligibility and subscriber access', () => {
     expect(
-      shouldEnableClaudeInChromeSkill({
+      shouldEnableOpenClaudeInChromeSkill({
         autoEnabled: true,
-        hasClaudeInChromeAccess: true,
+        hasOpenClaudeInChromeAccess: true,
       }),
     ).toBe(true)
 
     expect(
-      shouldEnableClaudeInChromeSkill({
+      shouldEnableOpenClaudeInChromeSkill({
         autoEnabled: true,
-        hasClaudeInChromeAccess: false,
+        hasOpenClaudeInChromeAccess: false,
       }),
     ).toBe(false)
 
     expect(
-      shouldEnableClaudeInChromeSkill({
+      shouldEnableOpenClaudeInChromeSkill({
         autoEnabled: false,
-        hasClaudeInChromeAccess: true,
+        hasOpenClaudeInChromeAccess: true,
       }),
     ).toBe(false)
   })

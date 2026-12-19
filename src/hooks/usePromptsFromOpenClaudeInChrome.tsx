@@ -8,8 +8,8 @@ import type {
 } from '../services/mcp/types.js'
 import type { PermissionMode } from '../types/permissions.js'
 import {
-  CLAUDE_IN_CHROME_MCP_SERVER_NAME,
-  isTrackedClaudeInChromeTabId,
+  OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME,
+  isTrackedOpenClaudeInChromeTabId,
 } from '../utils/openClaudeInChrome/common.js'
 import { lazySchema } from '../utils/lazySchema.js'
 import { logError } from '../utils/log.js'
@@ -33,7 +33,7 @@ const browserPromptNotificationSchema = lazySchema(() =>
   }),
 )
 
-export function getClaudeInChromePermissionMode(
+export function getOpenClaudeInChromePermissionMode(
   toolPermissionMode: PermissionMode,
 ): 'ask' | 'skip_all_permission_checks' {
   return toolPermissionMode === 'fullAccess'
@@ -45,7 +45,7 @@ export function getClaudeInChromePermissionMode(
  * Listens for prompt notifications from the OpenClaude Chrome extension,
  * enqueues them as user prompts, and syncs permission mode to the extension.
  */
-export function usePromptsFromClaudeInChrome(
+export function usePromptsFromOpenClaudeInChrome(
   mcpClients: MCPServerConnection[],
   toolPermissionMode: PermissionMode,
 ): void {
@@ -65,7 +65,7 @@ export function usePromptsFromClaudeInChrome(
         const { tabId, prompt, image } = notification.params
         // Only accept prompts from tabs we have actually interacted with, so
         // an unrelated extension notification cannot inject a user prompt.
-        if (typeof tabId !== 'number' || !isTrackedClaudeInChromeTabId(tabId)) {
+        if (typeof tabId !== 'number' || !isTrackedOpenClaudeInChromeTabId(tabId)) {
           return
         }
         try {
@@ -95,7 +95,7 @@ export function usePromptsFromClaudeInChrome(
   useEffect(() => {
     const chromeClient = findBrowserClient(mcpClients)
     if (!chromeClient) return
-    const chromeMode = getClaudeInChromePermissionMode(toolPermissionMode)
+    const chromeMode = getOpenClaudeInChromePermissionMode(toolPermissionMode)
     void callIdeRpc(
       'set_permission_mode',
       { mode: chromeMode },
@@ -110,6 +110,6 @@ function findBrowserClient(
   return clients.find(
     (client): client is ConnectedMCPServer =>
       client.type === 'connected' &&
-      client.name === CLAUDE_IN_CHROME_MCP_SERVER_NAME,
+      client.name === OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME,
   )
 }

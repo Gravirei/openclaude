@@ -6,7 +6,7 @@ import { dirname, join, parse } from 'path'
 import { getPlatform } from 'src/utils/platform.js'
 import type { PluginError } from '../../types/plugin.js'
 import { getPluginErrorMessage } from '../../types/plugin.js'
-import { isClaudeInChromeMCPServer } from '../../utils/openClaudeInChrome/common.js'
+import { isOpenClaudeInChromeMCPServer } from '../../utils/openClaudeInChrome/common.js'
 import {
   getCurrentProjectConfig,
   getGlobalConfig,
@@ -674,7 +674,7 @@ export async function addMcpConfig(
   }
 
   // Block reserved server name "openclaude-in-chrome"
-  if (isClaudeInChromeMCPServer(name)) {
+  if (isOpenClaudeInChromeMCPServer(name)) {
     throw new Error(`Cannot add MCP server "${name}": this name is reserved.`)
   }
 

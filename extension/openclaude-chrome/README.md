@@ -49,7 +49,7 @@ page lifetime; they are not a full DevTools trace.
 
 The extension popup can send a prompt to the running OpenClaude session over the
 native messaging bridge. OpenClaude enqueues it as a user prompt (see
-`usePromptsFromClaudeInChrome`).
+`usePromptsFromOpenClaudeInChrome`).
 
 ## Security notes
 

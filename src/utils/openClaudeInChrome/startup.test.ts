@@ -7,12 +7,12 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ScopedMcpServerConfig } from '../../services/mcp/types.js'
 import {
-  CLAUDE_IN_CHROME_SKILL_HINT,
-  CLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER,
+  OPENCLAUDE_IN_CHROME_SKILL_HINT,
+  OPENCLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER,
 } from './prompt.js'
 import {
-  mergeClaudeInChromeStartupConfig,
-  resolveClaudeInChromeStartupMode,
+  mergeOpenClaudeInChromeStartupConfig,
+  resolveOpenClaudeInChromeStartupMode,
 } from './startup.js'
 
 async function runSetupFixture(mode: 'existing' | 'missing'): Promise<void> {
@@ -36,7 +36,7 @@ const setupUrl = process.env.TEST_SETUP_MODULE_URL
 if (!envUtilsUrl || !setupUrl) throw new Error('Missing fixture module URL')
 process.argv.push('--debug-to-stderr')
 const { setClaudeConfigHomeDirForTesting } = await import(envUtilsUrl)
-const { setupClaudeInChrome, waitForClaudeInChromeSetup } = await import(setupUrl)
+const { setupOpenClaudeInChrome, waitForOpenClaudeInChromeSetup } = await import(setupUrl)
 
 test('isolated Claude-in-Chrome setup', async () => {
   const mode = process.env.TEST_SETUP_MODE
@@ -46,7 +46,7 @@ test('isolated Claude-in-Chrome setup', async () => {
   setClaudeConfigHomeDirForTesting(configDir)
 
   if (mode === 'missing') {
-    expect(() => setupClaudeInChrome()).toThrow(
+    expect(() => setupOpenClaudeInChrome()).toThrow(
       'Unable to resolve the current OpenClaude CLI entrypoint',
     )
     const wrapperName = process.platform === 'win32'
@@ -56,7 +56,7 @@ test('isolated Claude-in-Chrome setup', async () => {
     return
   }
 
-  const setup = setupClaudeInChrome()
+  const setup = setupOpenClaudeInChrome()
   const chromeServer = setup.mcpConfig['openclaude-in-chrome']
   expect(chromeServer?.type).toBe('stdio')
   if (chromeServer?.type !== 'stdio') {
@@ -71,7 +71,7 @@ test('isolated Claude-in-Chrome setup', async () => {
     ? 'chrome-native-host.bat'
     : 'chrome-native-host'
   const wrapperPath = join(configDir, 'chrome', wrapperName)
-  await waitForClaudeInChromeSetup()
+  await waitForOpenClaudeInChromeSetup()
   expect(existsSync(wrapperPath)).toBe(true)
   const wrapper = await Bun.file(wrapperPath).text()
   expect(wrapper).toContain(resolvedTarget!)
@@ -146,57 +146,57 @@ const setupResult = {
   systemPrompt: 'chrome system prompt',
 }
 
-describe('resolveClaudeInChromeStartupMode', () => {
+describe('resolveOpenClaudeInChromeStartupMode', () => {
   test('uses explicit Chrome startup only when subscriber access is available', () => {
     expect(
-      resolveClaudeInChromeStartupMode({
+      resolveOpenClaudeInChromeStartupMode({
         explicitEnabled: true,
         autoEnabled: false,
-        hasClaudeInChromeAccess: true,
+        hasOpenClaudeInChromeAccess: true,
       }),
     ).toBe('explicit')
 
     expect(
-      resolveClaudeInChromeStartupMode({
+      resolveOpenClaudeInChromeStartupMode({
         explicitEnabled: true,
         autoEnabled: false,
-        hasClaudeInChromeAccess: false,
+        hasOpenClaudeInChromeAccess: false,
       }),
     ).toBe('disabled')
   })
 
   test('uses auto Chrome startup only when subscriber access is available', () => {
     expect(
-      resolveClaudeInChromeStartupMode({
+      resolveOpenClaudeInChromeStartupMode({
         explicitEnabled: false,
         autoEnabled: true,
-        hasClaudeInChromeAccess: true,
+        hasOpenClaudeInChromeAccess: true,
       }),
     ).toBe('auto')
 
     expect(
-      resolveClaudeInChromeStartupMode({
+      resolveOpenClaudeInChromeStartupMode({
         explicitEnabled: false,
         autoEnabled: true,
-        hasClaudeInChromeAccess: false,
+        hasOpenClaudeInChromeAccess: false,
       }),
     ).toBe('disabled')
   })
 
   test('prefers explicit startup over auto startup', () => {
     expect(
-      resolveClaudeInChromeStartupMode({
+      resolveOpenClaudeInChromeStartupMode({
         explicitEnabled: true,
         autoEnabled: true,
-        hasClaudeInChromeAccess: true,
+        hasOpenClaudeInChromeAccess: true,
       }),
     ).toBe('explicit')
   })
 })
 
-describe('mergeClaudeInChromeStartupConfig', () => {
+describe('mergeOpenClaudeInChromeStartupConfig', () => {
   test('explicit startup merges MCP config, allowed tools, and prepends the Chrome system prompt', () => {
-    const merged = mergeClaudeInChromeStartupConfig({
+    const merged = mergeOpenClaudeInChromeStartupConfig({
       mode: 'explicit',
       setupResult,
       dynamicMcpConfig: existingMcpConfig,
@@ -215,7 +215,7 @@ describe('mergeClaudeInChromeStartupConfig', () => {
   })
 
   test('auto startup merges MCP config and appends the Chrome skill hint only for subscribers', () => {
-    const merged = mergeClaudeInChromeStartupConfig({
+    const merged = mergeOpenClaudeInChromeStartupConfig({
       mode: 'auto',
       setupResult,
       dynamicMcpConfig: existingMcpConfig,
@@ -229,12 +229,12 @@ describe('mergeClaudeInChromeStartupConfig', () => {
     ])
     expect(merged.allowedTools).toEqual([])
     expect(merged.appendSystemPrompt).toBe(
-      `existing prompt\n\n${CLAUDE_IN_CHROME_SKILL_HINT}`,
+      `existing prompt\n\n${OPENCLAUDE_IN_CHROME_SKILL_HINT}`,
     )
   })
 
   test('auto startup uses the WebBrowser-specific hint when that tool is available', () => {
-    const merged = mergeClaudeInChromeStartupConfig({
+    const merged = mergeOpenClaudeInChromeStartupConfig({
       mode: 'auto',
       setupResult,
       dynamicMcpConfig: {},
@@ -242,12 +242,12 @@ describe('mergeClaudeInChromeStartupConfig', () => {
     })
 
     expect(merged.appendSystemPrompt).toBe(
-      CLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER,
+      OPENCLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER,
     )
   })
 })
 
-describe('setupClaudeInChrome', () => {
+describe('setupOpenClaudeInChrome', () => {
   test('uses an existing current CLI entrypoint for npm-style child launches', async () => {
     await runSetupFixture('existing')
   })

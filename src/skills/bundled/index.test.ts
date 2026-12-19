@@ -13,7 +13,7 @@ for (const interactive of [false, true]) {
     const script = `
       import { mock } from 'bun:test'
       mock.module(${modulePath('./openClaudeInChromeAccess.ts')}, () => ({
-        shouldEnableClaudeInChromeSkill: () => true,
+        shouldEnableOpenClaudeInChromeSkill: () => true,
       }))
       ${interactive ? "globalThis.MACRO = { VERSION: 'test-version' }" : 'delete globalThis.MACRO'}
       const { setIsInteractive } = await import(${modulePath('../../bootstrap/state.ts')})

@@ -1,19 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 
-import { getClaudeInChromePermissionMode } from './usePromptsFromOpenClaudeInChrome.tsx'
+import { getOpenClaudeInChromePermissionMode } from './usePromptsFromOpenClaudeInChrome.tsx'
 
-describe('getClaudeInChromePermissionMode', () => {
+describe('getOpenClaudeInChromePermissionMode', () => {
   test('maps only fullAccess to skip-all permission checks', () => {
-    expect(getClaudeInChromePermissionMode('bypassPermissions')).toBe('ask')
-    expect(getClaudeInChromePermissionMode('fullAccess')).toBe(
+    expect(getOpenClaudeInChromePermissionMode('bypassPermissions')).toBe('ask')
+    expect(getOpenClaudeInChromePermissionMode('fullAccess')).toBe(
       'skip_all_permission_checks',
     )
   })
 
   test('keeps non-dangerous modes in ask mode', () => {
-    expect(getClaudeInChromePermissionMode('default')).toBe('ask')
-    expect(getClaudeInChromePermissionMode('acceptEdits')).toBe('ask')
-    expect(getClaudeInChromePermissionMode('plan')).toBe('ask')
-    expect(getClaudeInChromePermissionMode('dontAsk')).toBe('ask')
+    expect(getOpenClaudeInChromePermissionMode('default')).toBe('ask')
+    expect(getOpenClaudeInChromePermissionMode('acceptEdits')).toBe('ask')
+    expect(getOpenClaudeInChromePermissionMode('plan')).toBe('ask')
+    expect(getOpenClaudeInChromePermissionMode('dontAsk')).toBe('ask')
   })
 })

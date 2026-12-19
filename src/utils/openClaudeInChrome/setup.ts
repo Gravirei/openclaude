@@ -17,7 +17,7 @@ import { getPlatform } from '../platform.js'
 import { jsonStringify } from '../slowOperations.js'
 import { BROWSER_TOOLS } from './browser/index.js'
 import {
-  CLAUDE_IN_CHROME_MCP_SERVER_NAME,
+  OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME,
   getAllBrowserDataPaths,
   getAllNativeMessagingHostsDirs,
   getAllWindowsRegistryKeys,
@@ -25,7 +25,7 @@ import {
 } from './common.js'
 import {
   createWrapperScript,
-  resolveClaudeInChromeLaunches,
+  resolveOpenClaudeInChromeLaunches,
 } from './launch.js'
 import { getChromeSystemPrompt } from './prompt.js'
 import {
@@ -38,7 +38,7 @@ const CHROME_EXTENSION_ID_ENV = 'OPENCLAUDE_CHROME_EXTENSION_ID'
 const NATIVE_HOST_IDENTIFIER = 'com.openclaude.browser_extension'
 const NATIVE_HOST_MANIFEST_NAME = `${NATIVE_HOST_IDENTIFIER}.json`
 
-export function shouldEnableClaudeInChrome(chromeFlag?: boolean): boolean {
+export function shouldEnableOpenClaudeInChrome(chromeFlag?: boolean): boolean {
   // Disable by default in non-interactive sessions (e.g., SDK, CI)
   if (getIsNonInteractiveSession() && chromeFlag !== true) {
     return false
@@ -70,9 +70,9 @@ export function shouldEnableClaudeInChrome(chromeFlag?: boolean): boolean {
 }
 
 let shouldAutoEnable: boolean | undefined = undefined
-let pendingClaudeInChromeSetup: Promise<void> | null = null
+let pendingOpenClaudeInChromeSetup: Promise<void> | null = null
 
-export function shouldAutoEnableClaudeInChrome(): boolean {
+export function shouldAutoEnableOpenClaudeInChrome(): boolean {
   if (shouldAutoEnable !== undefined) {
     return shouldAutoEnable
   }
@@ -85,8 +85,8 @@ export function shouldAutoEnableClaudeInChrome(): boolean {
   return shouldAutoEnable
 }
 
-export function waitForClaudeInChromeSetup(): Promise<void> {
-  return pendingClaudeInChromeSetup ?? Promise.resolve()
+export function waitForOpenClaudeInChromeSetup(): Promise<void> {
+  return pendingOpenClaudeInChromeSetup ?? Promise.resolve()
 }
 
 /**
@@ -94,13 +94,13 @@ export function waitForClaudeInChromeSetup(): Promise<void> {
  *
  * @returns MCP config and allowed tools, or throws an error if platform is unsupported
  */
-export function setupClaudeInChrome(): {
+export function setupOpenClaudeInChrome(): {
   mcpConfig: Record<string, ScopedMcpServerConfig>
   allowedTools: string[]
   systemPrompt: string
 } {
   const isNativeBuild = isInBundledMode()
-  const launches = resolveClaudeInChromeLaunches({ isNativeBuild })
+  const launches = resolveOpenClaudeInChromeLaunches({ isNativeBuild })
   const allowedTools = BROWSER_TOOLS.map(
     tool => `mcp__openclaude-in-chrome__${tool.name}`,
   )
@@ -114,7 +114,7 @@ export function setupClaudeInChrome(): {
   // The manifest path cannot contain arguments, so both runtime modes need a
   // wrapper. Launch selection above keeps the native mode flag-only and gives
   // non-native mode the validated current CLI entrypoint.
-  pendingClaudeInChromeSetup = createWrapperScript(launches.nativeHost)
+  pendingOpenClaudeInChromeSetup = createWrapperScript(launches.nativeHost)
     .then(manifestBinaryPath => {
       logForDebugging(
         `[OpenClaude in Chrome] Setup launch configuration: ${jsonStringify(launches)}`,
@@ -137,7 +137,7 @@ export function setupClaudeInChrome(): {
 
   return {
     mcpConfig: {
-      [CLAUDE_IN_CHROME_MCP_SERVER_NAME]: {
+      [OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME]: {
         type: 'stdio' as const,
         command: launches.mcpServer.command,
         args: launches.mcpServer.args,

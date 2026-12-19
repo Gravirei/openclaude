@@ -17,7 +17,7 @@ import { resolveCurrentCliEntrypoint } from '../cliEntrypoint.js'
 import {
   createWrapperScript,
   renderWrapperScript,
-  resolveClaudeInChromeLaunches,
+  resolveOpenClaudeInChromeLaunches,
 } from './launch.js'
 
 const scratchDirs: string[] = []
@@ -28,9 +28,9 @@ afterEach(async () => {
   )
 })
 
-describe('resolveClaudeInChromeLaunches', () => {
+describe('resolveOpenClaudeInChromeLaunches', () => {
   test('keeps native executable mode on flag-only child arguments', () => {
-    const launches = resolveClaudeInChromeLaunches({
+    const launches = resolveOpenClaudeInChromeLaunches({
       isNativeBuild: true,
       execPath: '/opt/OpenClaude/openclaude',
     })
@@ -52,7 +52,7 @@ describe('resolveClaudeInChromeLaunches', () => {
     mkdirSync(join(scratch, 'package dir', 'bin'), { recursive: true })
     writeFileSync(entrypoint, '#!/usr/bin/env node\n')
 
-    const launches = resolveClaudeInChromeLaunches({
+    const launches = resolveOpenClaudeInChromeLaunches({
       isNativeBuild: false,
       execPath: '/usr/bin/node',
       cliEntrypoint: entrypoint,
