@@ -620,6 +620,7 @@ export type GlobalConfig = {
   openClaudeInChromeDefaultEnabled?: boolean // Whether OpenClaude in Chrome is enabled by default (undefined means platform default)
   cachedChromeExtensionInstalled?: boolean // Cached result of whether Chrome extension is installed
   browserExtensionId?: string // Chrome extension ID allowed to use the OpenClaude native host
+  openClaudeInChromeSelectedBrowserDeviceId?: string // Browser device chosen with /chrome or select_browser
 
   // Chrome extension pairing state (persisted across sessions)
   chromeExtension?: {
@@ -850,6 +851,7 @@ export const GLOBAL_CONFIG_KEYS = [
   'openClaudeInChromeDefaultEnabled',
   'hasCompletedOpenClaudeInChromeOnboarding',
   'browserExtensionId',
+  'openClaudeInChromeSelectedBrowserDeviceId',
   'lspRecommendationDisabled',
   'lspRecommendationNeverPlugins',
   'lspRecommendationIgnoredCount',

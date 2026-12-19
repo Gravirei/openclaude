@@ -22,6 +22,10 @@ import { z } from 'zod/v4'
 import { lazySchema } from '../lazySchema.js'
 import { jsonParse, jsonStringify } from '../slowOperations.js'
 import { getSecureSocketPath, getSocketDir } from './common.js'
+import {
+  MAX_UPLOAD_SIZE,
+  UPLOAD_CHUNK_SIZE,
+} from './browser/protocol.js'
 
 const VERSION = '1.0.0'
 const MAX_MESSAGE_SIZE = 1024 * 1024 // 1MB - Max message size that can be sent to Chrome
@@ -94,6 +98,16 @@ type ToolRequest = {
   params?: unknown
 }
 
+/** Control/transfer message types allowed from an MCP client to Chrome. */
+const CLIENT_CONTROL_TYPES = new Set([
+  'permission_response',
+  'upload_begin',
+  'upload_chunk',
+  'upload_complete',
+  'session_reset',
+  'select_browser',
+])
+
 type McpClient = {
   id: number
   socket: Socket
@@ -106,6 +120,38 @@ class ChromeNativeHost {
   private server: Server | null = null
   private running = false
   private socketPath: string | null = null
+  private extensionIdentity: Record<string, unknown> | null = null
+
+  private sendToMcpClient(
+    client: McpClient,
+    message: Record<string, unknown>,
+  ): void {
+    const data = Buffer.from(jsonStringify(message), 'utf-8')
+    const lengthBuffer = Buffer.alloc(4)
+    lengthBuffer.writeUInt32LE(data.length, 0)
+    try {
+      client.socket.write(Buffer.concat([lengthBuffer, data]))
+    } catch (e) {
+      log(`Failed to send to MCP client ${client.id}:`, e)
+    }
+  }
+
+  private broadcastToMcpClients(message: Record<string, unknown>): void {
+    if (this.mcpClients.size === 0) {
+      return
+    }
+    const data = Buffer.from(jsonStringify(message), 'utf-8')
+    const lengthBuffer = Buffer.alloc(4)
+    lengthBuffer.writeUInt32LE(data.length, 0)
+    const frame = Buffer.concat([lengthBuffer, data])
+    for (const [id, client] of this.mcpClients) {
+      try {
+        client.socket.write(frame)
+      } catch (e) {
+        log(`Failed to send to MCP client ${id}:`, e)
+      }
+    }
+  }
 
   async start(): Promise<void> {
     if (this.running) {
@@ -298,18 +344,7 @@ class ChromeNativeHost {
 
           // Extract the data portion (everything except 'type')
           const { type: _, ...data } = message
-          const responseData = Buffer.from(jsonStringify(data), 'utf-8')
-          const lengthBuffer = Buffer.alloc(4)
-          lengthBuffer.writeUInt32LE(responseData.length, 0)
-          const responseMsg = Buffer.concat([lengthBuffer, responseData])
-
-          for (const [id, client] of this.mcpClients) {
-            try {
-              client.socket.write(responseMsg)
-            } catch (e) {
-              log(`Failed to send to MCP client ${id}:`, e)
-            }
-          }
+          this.broadcastToMcpClients(data)
         }
         break
       }
@@ -320,22 +355,24 @@ class ChromeNativeHost {
 
           // Extract the data portion (everything except 'type')
           const { type: _, ...data } = message
-          const notificationData = Buffer.from(jsonStringify(data), 'utf-8')
-          const lengthBuffer = Buffer.alloc(4)
-          lengthBuffer.writeUInt32LE(notificationData.length, 0)
-          const notificationMsg = Buffer.concat([
-            lengthBuffer,
-            notificationData,
-          ])
-
-          for (const [id, client] of this.mcpClients) {
-            try {
-              client.socket.write(notificationMsg)
-            } catch (e) {
-              log(`Failed to send notification to MCP client ${id}:`, e)
-            }
-          }
+          this.broadcastToMcpClients(data)
         }
+        break
+      }
+
+      case 'identity': {
+        this.extensionIdentity = message
+        log('Received extension identity handshake')
+        this.broadcastToMcpClients(message)
+        break
+      }
+
+      case 'permission_request':
+      case 'session_state':
+      case 'upload_ack':
+      case 'upload_result':
+      case 'error': {
+        this.broadcastToMcpClients(message)
         break
       }
 
@@ -371,6 +408,18 @@ class ChromeNativeHost {
       }),
     )
 
+    // Replay the extension identity if it already handshaked.
+    if (this.extensionIdentity) {
+      const data = Buffer.from(jsonStringify(this.extensionIdentity), 'utf-8')
+      const lengthBuffer = Buffer.alloc(4)
+      lengthBuffer.writeUInt32LE(data.length, 0)
+      try {
+        socket.write(Buffer.concat([lengthBuffer, data]))
+      } catch (e) {
+        log(`Failed to send identity to MCP client ${clientId}:`, e)
+      }
+    }
+
     socket.on('data', (data: Buffer) => {
       client.buffer = Buffer.concat([client.buffer, data])
 
@@ -392,22 +441,95 @@ class ChromeNativeHost {
         client.buffer = client.buffer.slice(4 + length)
 
         try {
-          const request = jsonParse(
+          const message = jsonParse(
             messageBytes.toString('utf-8'),
-          ) as ToolRequest
-          log(
-            `Forwarding tool request from MCP client ${clientId}: ${request.method}`,
-          )
-
-          // Forward to Chrome
-          sendChromeMessage(
-            jsonStringify({
+          ) as Record<string, unknown>
+          let forward: Record<string, unknown> | null = null
+          if (typeof message.type === 'string') {
+            if (
+              !CLIENT_CONTROL_TYPES.has(message.type) &&
+              !(message.type === 'tool_request' && typeof message.method === 'string')
+            ) {
+              log(
+                `Unknown message type from MCP client ${clientId}: ${message.type}`,
+              )
+              continue
+            }
+            forward =
+              message.type === 'tool_request'
+                ? {
+                    type: 'tool_request',
+                    requestId: message.requestId,
+                    method: message.method,
+                    params: message.params,
+                  }
+                : message
+          } else if (typeof message.method === 'string') {
+            const request = message as ToolRequest
+            forward = {
               type: 'tool_request',
               requestId: request.requestId,
               method: request.method,
               params: request.params,
-            }),
+            }
+          } else {
+            log(`Invalid message from MCP client ${clientId}`)
+            continue
+          }
+
+          if (forward.type === 'upload_chunk') {
+            const dataBase64 = forward.dataBase64
+            const decodedSize =
+              typeof dataBase64 === 'string'
+                ? Buffer.byteLength(dataBase64, 'base64')
+                : -1
+            if (decodedSize < 0 || decodedSize > UPLOAD_CHUNK_SIZE) {
+              log(
+                `Rejecting upload_chunk from MCP client ${clientId}: chunk exceeds ${UPLOAD_CHUNK_SIZE} bytes`,
+              )
+              this.sendToMcpClient(client, {
+                type: 'upload_result',
+                uploadId: forward.uploadId,
+                ok: false,
+                error: `Upload chunk exceeds ${UPLOAD_CHUNK_SIZE} bytes`,
+              })
+              continue
+            }
+          }
+          if (forward.type === 'upload_begin') {
+            const size = forward.size
+            if (
+              typeof size !== 'number' ||
+              !Number.isFinite(size) ||
+              size < 0 ||
+              size > MAX_UPLOAD_SIZE
+            ) {
+              log(
+                `Rejecting upload_begin from MCP client ${clientId}: invalid size ${String(size)}`,
+              )
+              this.sendToMcpClient(client, {
+                type: 'upload_result',
+                uploadId: forward.uploadId,
+                ok: false,
+                error: `Upload exceeds ${MAX_UPLOAD_SIZE} bytes`,
+              })
+              continue
+            }
+          }
+
+          const serialized = jsonStringify(forward)
+          if (Buffer.byteLength(serialized, 'utf-8') > MAX_MESSAGE_SIZE) {
+            log(
+              `Message from MCP client ${clientId} exceeds 1MB; dropping`,
+            )
+            continue
+          }
+          log(
+            `Forwarding ${String(forward.type)} from MCP client ${clientId}${
+              typeof forward.method === 'string' ? `: ${forward.method}` : ''
+            }`,
           )
+          sendChromeMessage(serialized)
         } catch (e) {
           log(`Failed to parse tool request from MCP client ${clientId}:`, e)
         }

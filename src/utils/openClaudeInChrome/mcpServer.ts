@@ -88,6 +88,14 @@ export function createChromeContext(
     },
     getPersistedDeviceId: () =>
       getGlobalConfig().chromeExtension?.pairedDeviceId,
+    getSelectedBrowserDeviceId: () =>
+      getGlobalConfig().openClaudeInChromeSelectedBrowserDeviceId,
+    setSelectedBrowserDeviceId: deviceId => {
+      saveGlobalConfig(config => ({
+        ...config,
+        openClaudeInChromeSelectedBrowserDeviceId: deviceId,
+      }))
+    },
     ...(initialPermissionMode && { initialPermissionMode }),
     trackEvent: (eventName, metadata) => {
       const safeMetadata: Record<

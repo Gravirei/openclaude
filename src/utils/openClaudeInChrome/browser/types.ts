@@ -38,6 +38,50 @@ export type NotificationHandler = (notification: {
   params?: unknown
 }) => void
 
+export const BROWSER_PROTOCOL_VERSION = 2
+
+export type BrowserIdentity = {
+  protocolVersion: number
+  extensionVersion: string
+  deviceId: string
+  browser: string
+  profile?: string
+  capabilities?: string[]
+}
+
+export type BrowserInfo = BrowserIdentity & {
+  socketPath: string
+  selected: boolean
+  /** False when the extension did not report the current protocol version. */
+  compatible: boolean
+}
+
+export type PermissionDecision =
+  | 'allow_once'
+  | 'allow_site_session'
+  | 'allow_site_persistent'
+  | 'deny'
+
+export type PermissionRequestPayload = {
+  requestId: number
+  origin: string
+  category: 'read' | 'action'
+  toolName: string
+  risk?: string
+  actionSummary?: string
+}
+
+export type PermissionRequestHandler = (
+  request: PermissionRequestPayload,
+) => void
+
+export type UploadResult = {
+  ok: boolean
+  error?: string
+  size?: number
+  sha256?: string
+}
+
 /**
  * Context shared by the stdio subprocess server and the in-process server in
  * services/mcp/client.ts. Intentionally keeps the shape the existing client
@@ -54,6 +98,9 @@ export type BrowserContext = {
   onExtensionPaired: (deviceId: string, name: string) => void
   getPersistedDeviceId: () => string | undefined
   initialPermissionMode?: PermissionMode
+  /** Device ID selected with `select_browser` or `/chrome` (persisted per user). */
+  getSelectedBrowserDeviceId?: () => string | undefined
+  setSelectedBrowserDeviceId?: (deviceId: string | undefined) => void
   trackEvent: (
     eventName: string,
     metadata?: Record<string, unknown>,

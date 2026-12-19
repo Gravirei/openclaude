@@ -5,7 +5,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { decodeFrames, encodeFrame } from './browser/protocol.js'
+import { UPLOAD_CHUNK_SIZE, decodeFrames, encodeFrame } from './browser/protocol.js'
+import { BROWSER_PROTOCOL_VERSION } from './browser/types.js'
 import { getSocketDir } from './common.js'
 
 /**
@@ -75,7 +76,7 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
   }
 
   test(
-    'round-trips a tool request and response with requestId correlation',
+    'round-trips tool requests, identity handshake, and upload control frames',
     async () => {
       scratch = await mkdtemp(join(tmpdir(), 'openclaude-native-host-'))
       const scriptPath = join(scratch, 'host.ts')
@@ -102,9 +103,30 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
         socket!.once('error', reject)
       })
 
+      const mcpReader = createFrameReader(socket)
       const chromeReader = createFrameReader(child.stdout!)
 
-      // MCP client -> native host
+      // Chrome -> native host identity handshake.
+      child.stdin!.write(
+        encodeFrame({
+          type: 'identity',
+          protocolVersion: BROWSER_PROTOCOL_VERSION,
+          extensionVersion: '0.1.0',
+          deviceId: 'dev-1',
+          browser: 'chrome',
+          capabilities: ['upload'],
+        }),
+      )
+      const identity = (await mcpReader.next()) as {
+        type: string
+        deviceId: string
+        protocolVersion: number
+      }
+      expect(identity.type).toBe('identity')
+      expect(identity.deviceId).toBe('dev-1')
+      expect(identity.protocolVersion).toBe(BROWSER_PROTOCOL_VERSION)
+
+      // MCP client -> native host tool request.
       socket.write(
         encodeFrame({
           requestId: 42,
@@ -113,8 +135,7 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
         }),
       )
 
-      // Native host -> Chrome (stdout). The host also sends mcp_connected and
-      // other lifecycle messages, so skip until the tool_request arrives.
+      // Native host -> Chrome. Skip lifecycle messages such as mcp_connected.
       let forwarded: {
         type: string
         requestId: number
@@ -124,15 +145,11 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
       do {
         forwarded = (await chromeReader.next()) as typeof forwarded
       } while (forwarded.type !== 'tool_request')
-      expect(forwarded.type).toBe('tool_request')
       expect(forwarded.requestId).toBe(42)
       expect(forwarded.method).toBe('navigate')
       expect(forwarded.params).toEqual({ url: 'https://example.test' })
 
-      // Native host -> MCP client
-      const mcpReader = createFrameReader(socket)
-
-      // Chrome -> native host (stdin)
+      // Chrome -> native host tool response; host -> MCP client.
       child.stdin!.write(
         encodeFrame({
           type: 'tool_response',
@@ -140,13 +157,88 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
           content: [{ type: 'text', text: 'navigated' }],
         }),
       )
-
       const response = (await mcpReader.next()) as {
         requestId: number
         content: Array<{ type: string; text: string }>
       }
       expect(response.requestId).toBe(42)
       expect(response.content).toEqual([{ type: 'text', text: 'navigated' }])
+
+      // MCP client -> native host upload control forwarding.
+      socket.write(
+        encodeFrame({
+          type: 'upload_begin',
+          uploadId: 'u1',
+          size: 3,
+          name: 'a.txt',
+          mime: 'text/plain',
+        }),
+      )
+      let uploadBegin: Record<string, unknown>
+      do {
+        uploadBegin = (await chromeReader.next()) as Record<string, unknown>
+      } while (uploadBegin.type !== 'upload_begin')
+      expect(uploadBegin).toMatchObject({
+        uploadId: 'u1',
+        size: 3,
+        name: 'a.txt',
+      })
+
+      // Chrome -> native host upload ack; host -> MCP client.
+      child.stdin!.write(
+        encodeFrame({ type: 'upload_ack', uploadId: 'u1', index: 0 }),
+      )
+      const ack = (await mcpReader.next()) as Record<string, unknown>
+      expect(ack).toEqual({ type: 'upload_ack', uploadId: 'u1', index: 0 })
+
+      // Oversized chunks are rejected by the host without reaching Chrome.
+      socket.write(
+        encodeFrame({
+          type: 'upload_chunk',
+          uploadId: 'u-big',
+          index: 0,
+          dataBase64: Buffer.alloc(UPLOAD_CHUNK_SIZE + 1, 1).toString('base64'),
+        }),
+      )
+      const rejected = (await mcpReader.next()) as Record<string, unknown>
+      expect(rejected).toMatchObject({
+        type: 'upload_result',
+        uploadId: 'u-big',
+        ok: false,
+      })
+
+      // MCP client -> native host permission response forwarding.
+      socket.write(
+        encodeFrame({
+          type: 'permission_response',
+          requestId: 9,
+          decision: 'allow_once',
+        }),
+      )
+      const permissionResponse = (await chromeReader.next()) as Record<
+        string,
+        unknown
+      >
+      expect(permissionResponse).toMatchObject({
+        type: 'permission_response',
+        requestId: 9,
+        decision: 'allow_once',
+      })
+
+      // A later MCP client receives the cached identity on connect.
+      const secondSocket = createConnection(hostSocketPath)
+      await new Promise<void>((resolve, reject) => {
+        secondSocket.once('connect', resolve)
+        secondSocket.once('error', reject)
+      })
+      const secondReader = createFrameReader(secondSocket)
+      const replayed = (await secondReader.next()) as {
+        type: string
+        deviceId: string
+      }
+      expect(replayed.type).toBe('identity')
+      expect(replayed.deviceId).toBe('dev-1')
+      secondSocket.destroy()
     },
     15_000,
   )

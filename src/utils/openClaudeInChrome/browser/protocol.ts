@@ -1,16 +1,46 @@
 import { createConnection, type Socket } from 'node:net'
+import { BROWSER_PROTOCOL_VERSION } from './types.js'
 import type {
+  BrowserIdentity,
   Logger,
   NotificationHandler,
+  PermissionDecision,
+  PermissionRequestHandler,
+  PermissionRequestPayload,
   ToolResultPayload,
+  UploadResult,
 } from './types.js'
 
 const MAX_FRAME_SIZE = 1024 * 1024
 const DEFAULT_CONNECT_TIMEOUT_MS = 2_000
 const DEFAULT_CALL_TIMEOUT_MS = 120_000
+const DEFAULT_IDENTITY_TIMEOUT_MS = 1_000
+const DEFAULT_UPLOAD_TIMEOUT_MS = 30_000
+
+/** Whole-file ceiling for binary transfers (matching the official 10 MB limit). */
+export const MAX_UPLOAD_SIZE = 10 * 1024 * 1024
+/** Raw bytes per upload chunk; base64 stays comfortably under the 1 MB frame cap. */
+export const UPLOAD_CHUNK_SIZE = 512 * 1024
 
 type PendingCall = {
   resolve: (value: ToolResultPayload) => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+type IdentityWaiter = {
+  resolve: (identity: BrowserIdentity | null) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+type UploadAckWaiter = {
+  resolve: () => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+type UploadResultWaiter = {
+  resolve: (result: UploadResult) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
 }
@@ -44,6 +74,42 @@ export function decodeFrames(buffer: Buffer): {
   return { messages, rest: buffer.subarray(offset) }
 }
 
+export function splitUploadChunks(data: Buffer): string[] {
+  if (data.length > MAX_UPLOAD_SIZE) {
+    throw new Error(`Upload exceeds the ${MAX_UPLOAD_SIZE}-byte limit`)
+  }
+  const chunks: string[] = []
+  for (let offset = 0; offset < data.length; offset += UPLOAD_CHUNK_SIZE) {
+    chunks.push(
+      data.subarray(offset, offset + UPLOAD_CHUNK_SIZE).toString('base64'),
+    )
+  }
+  return chunks
+}
+
+function parsePermissionRequest(
+  record: Record<string, unknown>,
+): PermissionRequestPayload | null {
+  if (
+    typeof record.requestId !== 'number' ||
+    typeof record.origin !== 'string' ||
+    (record.category !== 'read' && record.category !== 'action') ||
+    typeof record.toolName !== 'string'
+  ) {
+    return null
+  }
+  return {
+    requestId: record.requestId,
+    origin: record.origin,
+    category: record.category,
+    toolName: record.toolName,
+    ...(typeof record.risk === 'string' && { risk: record.risk }),
+    ...(typeof record.actionSummary === 'string' && {
+      actionSummary: record.actionSummary,
+    }),
+  }
+}
+
 /**
  * Client for the native messaging host socket. The host forwards our
  * length-prefixed requests to the Chrome extension and relays its
@@ -56,6 +122,13 @@ export class BrowserBridgeClient {
   private pending = new Map<number, PendingCall>()
   private connecting: Promise<boolean> | null = null
   private notificationHandler: NotificationHandler | null = null
+  private permissionRequestHandler: PermissionRequestHandler | null = null
+  private identity: BrowserIdentity | null = null
+  private identityChecked = false
+  private identityWaiters: IdentityWaiter[] = []
+  private identityProtocolError: string | null = null
+  private uploadAckWaiters = new Map<string, Map<number, UploadAckWaiter>>()
+  private uploadResultWaiters = new Map<string, UploadResultWaiter>()
 
   constructor(
     private readonly paths: string[],
@@ -63,6 +136,7 @@ export class BrowserBridgeClient {
     private readonly options: {
       connectTimeoutMs?: number
       callTimeoutMs?: number
+      identityTimeoutMs?: number
     } = {},
   ) {}
 
@@ -70,8 +144,62 @@ export class BrowserBridgeClient {
     this.notificationHandler = handler
   }
 
+  setPermissionRequestHandler(handler: PermissionRequestHandler): void {
+    this.permissionRequestHandler = handler
+  }
+
+  get identityInfo(): BrowserIdentity | null {
+    return this.identity
+  }
+
+  get protocolError(): string | null {
+    return this.identityProtocolError
+  }
+
   get isConnected(): boolean {
     return this.socket !== null && !this.socket.destroyed
+  }
+
+  async connect(): Promise<boolean> {
+    return this.ensureConnected()
+  }
+
+  /**
+   * Resolves with the extension's handshake identity once it arrives, or null
+   * if the extension did not send one within the timeout.
+   */
+  waitForIdentity(
+    timeoutMs = this.options.identityTimeoutMs ?? DEFAULT_IDENTITY_TIMEOUT_MS,
+  ): Promise<BrowserIdentity | null> {
+    if (this.identity) return Promise.resolve(this.identity)
+    if (!this.isConnected) return Promise.resolve(null)
+    return new Promise(resolve => {
+      const waiter: IdentityWaiter = {
+        resolve,
+        timer: setTimeout(() => {
+          this.identityWaiters = this.identityWaiters.filter(w => w !== waiter)
+          resolve(null)
+        }, timeoutMs),
+      }
+      this.identityWaiters.push(waiter)
+    })
+  }
+
+  private async checkProtocol(): Promise<void> {
+    if (!this.identityChecked) {
+      await this.waitForIdentity(
+        this.options.identityTimeoutMs ?? DEFAULT_IDENTITY_TIMEOUT_MS,
+      )
+      this.identityChecked = true
+    }
+    if (this.identityProtocolError) {
+      throw new Error(`BROWSER_PROTOCOL_INCOMPATIBLE: ${this.identityProtocolError}`)
+    }
+    if (!this.identity) {
+      throw new Error(
+        'BROWSER_PROTOCOL_INCOMPATIBLE: extension did not complete the identity handshake. Rebuild/reload the OpenClaude in Chrome extension.',
+      )
+    }
   }
 
   private async connectTo(path: string): Promise<boolean> {
@@ -104,6 +232,9 @@ export class BrowserBridgeClient {
   private attachSocket(socket: Socket): void {
     this.socket = socket
     this.buffer = Buffer.alloc(0)
+    this.identity = null
+    this.identityChecked = false
+    this.identityProtocolError = null
     socket.on('data', chunk => this.onData(chunk))
     socket.on('error', error => this.onDisconnect(`socket error: ${error.message}`))
     socket.on('close', () => this.onDisconnect('socket closed'))
@@ -125,9 +256,114 @@ export class BrowserBridgeClient {
     }
   }
 
+  private handleIdentity(record: Record<string, unknown>): void {
+    const protocolVersion =
+      typeof record.protocolVersion === 'number' ? record.protocolVersion : 0
+    const identity: BrowserIdentity = {
+      protocolVersion,
+      extensionVersion:
+        typeof record.extensionVersion === 'string'
+          ? record.extensionVersion
+          : 'unknown',
+      deviceId: typeof record.deviceId === 'string' ? record.deviceId : '',
+      browser: typeof record.browser === 'string' ? record.browser : 'unknown',
+      ...(typeof record.profile === 'string' && { profile: record.profile }),
+      ...(Array.isArray(record.capabilities) && {
+        capabilities: record.capabilities.filter(
+          (value): value is string => typeof value === 'string',
+        ),
+      }),
+    }
+    if (identity.protocolVersion !== BROWSER_PROTOCOL_VERSION) {
+      this.identityProtocolError =
+        `Extension protocol v${identity.protocolVersion || '?'} does not match ` +
+        `CLI protocol v${BROWSER_PROTOCOL_VERSION}. Rebuild/reload the OpenClaude in Chrome extension.`
+      this.logger.warn(`[Browser bridge] ${this.identityProtocolError}`)
+    }
+    this.identity = identity
+    const waiters = this.identityWaiters
+    this.identityWaiters = []
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer)
+      waiter.resolve(identity)
+    }
+  }
+
+  private handleUploadAck(record: Record<string, unknown>): void {
+    const uploadId = record.uploadId
+    const index = record.index
+    if (typeof uploadId !== 'string' || typeof index !== 'number') return
+    const map = this.uploadAckWaiters.get(uploadId)
+    const waiter = map?.get(index)
+    if (!waiter) return
+    map!.delete(index)
+    if (map!.size === 0) this.uploadAckWaiters.delete(uploadId)
+    clearTimeout(waiter.timer)
+    waiter.resolve()
+  }
+
+  private handleUploadResult(record: Record<string, unknown>): void {
+    const uploadId = record.uploadId
+    if (typeof uploadId !== 'string') return
+    const waiter = this.uploadResultWaiters.get(uploadId)
+    if (!waiter) return
+    this.uploadResultWaiters.delete(uploadId)
+    clearTimeout(waiter.timer)
+    waiter.resolve({
+      ok: record.ok === true,
+      ...(typeof record.error === 'string' && { error: record.error }),
+      ...(typeof record.size === 'number' && { size: record.size }),
+      ...(typeof record.sha256 === 'string' && { sha256: record.sha256 }),
+    })
+  }
+
   private onMessage(message: unknown): void {
     if (typeof message !== 'object' || message === null) return
     const record = message as Record<string, unknown>
+    if (record.type === 'identity') {
+      this.handleIdentity(record)
+      return
+    }
+    if (record.type === 'permission_request') {
+      const request = parsePermissionRequest(record)
+      if (request) this.permissionRequestHandler?.(request)
+      return
+    }
+    if (record.type === 'upload_ack') {
+      this.handleUploadAck(record)
+      return
+    }
+    if (record.type === 'upload_result') {
+      this.handleUploadResult(record)
+      return
+    }
+    if (record.type === 'session_state') {
+      return
+    }
+    if (record.type === 'error') {
+      const requestId = record.requestId
+      if (typeof requestId === 'number') {
+        const pending = this.pending.get(requestId)
+        if (pending) {
+          this.pending.delete(requestId)
+          clearTimeout(pending.timer)
+          pending.reject(
+            new Error(
+              typeof record.error === 'string'
+                ? record.error
+                : 'Browser extension error',
+            ),
+          )
+          return
+        }
+      }
+      this.logger.warn(
+        `[Browser bridge] extension error: ${
+          typeof record.error === 'string' ? record.error : 'unknown error'
+        }`,
+      )
+      return
+    }
     const requestId = record.requestId
     if (typeof requestId === 'number') {
       const pending = this.pending.get(requestId)
@@ -145,14 +381,46 @@ export class BrowserBridgeClient {
     }
   }
 
+  private rejectUploadWaiters(uploadId: string, error: Error): void {
+    const ackMap = this.uploadAckWaiters.get(uploadId)
+    if (ackMap) {
+      for (const waiter of ackMap.values()) {
+        clearTimeout(waiter.timer)
+        waiter.reject(error)
+      }
+      this.uploadAckWaiters.delete(uploadId)
+    }
+    const resultWaiter = this.uploadResultWaiters.get(uploadId)
+    if (resultWaiter) {
+      clearTimeout(resultWaiter.timer)
+      resultWaiter.reject(error)
+      this.uploadResultWaiters.delete(uploadId)
+    }
+  }
+
   private onDisconnect(reason: string): void {
     this.socket = null
     this.buffer = Buffer.alloc(0)
+    this.identity = null
+    this.identityChecked = false
+    this.identityProtocolError = null
     const error = new Error(`Browser bridge disconnected: ${reason}`)
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timer)
       pending.reject(error)
       this.pending.delete(id)
+    }
+    const waiters = this.identityWaiters
+    this.identityWaiters = []
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer)
+      waiter.resolve(null)
+    }
+    for (const uploadId of new Set([
+      ...this.uploadAckWaiters.keys(),
+      ...this.uploadResultWaiters.keys(),
+    ])) {
+      this.rejectUploadWaiters(uploadId, error)
     }
   }
 
@@ -174,6 +442,103 @@ export class BrowserBridgeClient {
     }
   }
 
+  private async sendControl(message: Record<string, unknown>): Promise<void> {
+    if (!(await this.ensureConnected())) {
+      throw new Error('BROWSER_DISCONNECTED')
+    }
+    await this.checkProtocol()
+    this.socket!.write(encodeFrame(message))
+  }
+
+  async respondToPermission(
+    requestId: number,
+    decision: PermissionDecision,
+  ): Promise<void> {
+    await this.sendControl({
+      type: 'permission_response',
+      requestId,
+      decision,
+    })
+  }
+
+  private waitForUploadAck(
+    uploadId: string,
+    index: number,
+    timeoutMs: number,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const map = this.uploadAckWaiters.get(uploadId)
+        map?.delete(index)
+        if (map?.size === 0) this.uploadAckWaiters.delete(uploadId)
+        reject(new Error(`Upload chunk ${index} timed out after ${timeoutMs}ms`))
+      }, timeoutMs)
+      let map = this.uploadAckWaiters.get(uploadId)
+      if (!map) {
+        map = new Map<number, UploadAckWaiter>()
+        this.uploadAckWaiters.set(uploadId, map)
+      }
+      map.set(index, { resolve, reject, timer })
+    })
+  }
+
+  private waitForUploadResult(
+    uploadId: string,
+    timeoutMs: number,
+  ): Promise<UploadResult> {
+    return new Promise<UploadResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.uploadResultWaiters.delete(uploadId)
+        reject(new Error(`Upload ${uploadId} timed out after ${timeoutMs}ms`))
+      }, timeoutMs)
+      this.uploadResultWaiters.set(uploadId, { resolve, reject, timer })
+    })
+  }
+
+  async uploadBlob(options: {
+    data: Buffer
+    name: string
+    mime?: string
+    sha256?: string
+    uploadId?: string
+    timeoutMs?: number
+  }): Promise<{ uploadId: string; result: UploadResult }> {
+    if (options.data.length > MAX_UPLOAD_SIZE) {
+      throw new Error(`Upload exceeds the ${MAX_UPLOAD_SIZE}-byte limit`)
+    }
+    const uploadId =
+      options.uploadId ?? `upload-${Date.now()}-${this.nextRequestId++}`
+    const timeoutMs = options.timeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS
+    const chunks = splitUploadChunks(options.data)
+    try {
+      await this.sendControl({
+        type: 'upload_begin',
+        uploadId,
+        size: options.data.length,
+        name: options.name,
+        ...(options.mime && { mime: options.mime }),
+        ...(options.sha256 && { sha256: options.sha256 }),
+      })
+      for (let index = 0; index < chunks.length; index++) {
+        const ack = this.waitForUploadAck(uploadId, index, timeoutMs)
+        await this.sendControl({
+          type: 'upload_chunk',
+          uploadId,
+          index,
+          dataBase64: chunks[index],
+        })
+        await ack
+      }
+      const resultPromise = this.waitForUploadResult(uploadId, timeoutMs)
+      await this.sendControl({ type: 'upload_complete', uploadId })
+      const result = await resultPromise
+      return { uploadId, result }
+    } catch (error) {
+      this.rejectUploadWaiters(uploadId, error as Error)
+      throw error
+    }
+  }
+
   async call(
     method: string,
     params: unknown,
@@ -182,6 +547,7 @@ export class BrowserBridgeClient {
     if (!(await this.ensureConnected())) {
       throw new Error('BROWSER_DISCONNECTED')
     }
+    await this.checkProtocol()
     const requestId = this.nextRequestId++
     return new Promise<ToolResultPayload>((resolve, reject) => {
       const timer = setTimeout(() => {

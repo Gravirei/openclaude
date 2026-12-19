@@ -6,7 +6,7 @@ import {
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js'
 import { zodToJsonSchema } from '../../zodToJsonSchema.js'
-import { BrowserBridgeClient } from './protocol.js'
+import { BrowserRegistry } from './registry.js'
 import {
   BROWSER_TOOLS,
   getBrowserTool,
@@ -51,22 +51,29 @@ function toCallToolResult(payload: ToolResultPayload): CallToolResult {
 export function createOpenClaudeInChromeMcpServer(
   context: BrowserContext,
 ): Server {
-  const bridge = new BrowserBridgeClient(
-    [context.socketPath, ...context.getSocketPaths()],
-    context.logger,
-  )
-
   let server: Server
-  bridge.setNotificationHandler(notification => {
-    // Never forward page content or prompts to analytics — only log locally.
-    context.logger.debug(
-      `[OpenClaude in Chrome] extension notification: ${notification.method}`,
-    )
-    // Relay to the MCP client so usePromptsFromOpenClaudeInChrome can enqueue it.
-    void server?.notification({
-      method: notification.method,
-      params: notification.params as Record<string, unknown> | undefined,
-    })
+  const registry = new BrowserRegistry({
+    getPaths: () => [context.socketPath, ...context.getSocketPaths()],
+    logger: context.logger,
+    getSelectedDeviceId: context.getSelectedBrowserDeviceId,
+    setSelectedDeviceId: context.setSelectedBrowserDeviceId,
+    onNotification: notification => {
+      // Never forward page content or prompts to analytics — only log locally.
+      context.logger.debug(
+        `[OpenClaude in Chrome] extension notification: ${notification.method}`,
+      )
+      // Relay to the MCP client so usePromptsFromOpenClaudeInChrome can enqueue it.
+      void server?.notification({
+        method: notification.method,
+        params: notification.params as Record<string, unknown> | undefined,
+      })
+    },
+    onPermissionRequest: request => {
+      // M3 replaces this with the interactive CLI/VS Code permission flow.
+      context.logger.debug(
+        `[OpenClaude in Chrome] permission requested for ${request.origin}`,
+      )
+    },
   })
 
   server = new Server(
@@ -102,7 +109,7 @@ export function createOpenClaudeInChromeMcpServer(
         // Best effort: tell the extension so it can enforce the new mode.
         // A disconnected extension still leaves the local mode updated.
         try {
-          await bridge.call('set_permission_mode', { mode })
+          await registry.call('set_permission_mode', { mode })
         } catch {
           // The extension applies the mode on each tool call too.
         }
@@ -117,7 +124,7 @@ export function createOpenClaudeInChromeMcpServer(
       }
 
       try {
-        const payload = await bridge.call(name, {
+        const payload = await registry.call(name, {
           ...(parsed.value as Record<string, unknown>),
           permissionMode,
           clientTypeId: context.clientTypeId,
@@ -135,6 +142,19 @@ export function createOpenClaudeInChromeMcpServer(
         })
         if (message === 'BROWSER_DISCONNECTED') {
           return textResult(context.onToolCallDisconnected(), true)
+        }
+        if (
+          message.startsWith('MULTIPLE_BROWSERS_CONNECTED:') ||
+          message.startsWith('SELECTED_BROWSER_NOT_CONNECTED:') ||
+          message.startsWith('BROWSER_PROTOCOL_INCOMPATIBLE:')
+        ) {
+          return textResult(
+            message.replace(
+              /^[A-Z_]+:\s*/,
+              '',
+            ),
+            true,
+          )
         }
         return textResult(`Browser tool ${name} failed: ${message}`, true)
       }

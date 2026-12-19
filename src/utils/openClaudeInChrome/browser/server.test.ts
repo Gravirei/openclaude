@@ -9,6 +9,7 @@ import { createLinkedTransportPair } from '../../../services/mcp/InProcessTransp
 import { createOpenClaudeInChromeMcpServer } from './server.js'
 import { decodeFrames, encodeFrame } from './protocol.js'
 import type { BrowserContext, Logger } from './types.js'
+import { BROWSER_PROTOCOL_VERSION } from './types.js'
 
 const logger: Logger = {
   silly: () => {},
@@ -68,6 +69,15 @@ describe.skipIf(process.platform === 'win32')('browser MCP server', () => {
     const socketPath = join(dir, 'host.sock')
     server = createServer(socket => {
       clientSocket = socket
+      socket.write(
+        encodeFrame({
+          type: 'identity',
+          protocolVersion: BROWSER_PROTOCOL_VERSION,
+          extensionVersion: '0.1.0',
+          deviceId: 'test-device',
+          browser: 'chrome',
+        }),
+      )
       let buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0)
       socket.on('data', chunk => {
         buffer = Buffer.concat([buffer, chunk])
@@ -79,6 +89,7 @@ describe.skipIf(process.platform === 'win32')('browser MCP server', () => {
             method: string
             params?: Record<string, unknown>
           }
+          if (typeof request.requestId !== 'number') continue
           requests.push(request)
           socket.write(
             encodeFrame({
