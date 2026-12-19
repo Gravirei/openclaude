@@ -1,4 +1,4 @@
-import { BROWSER_TOOLS } from '@ant/claude-for-chrome-mcp'
+import { BROWSER_TOOLS } from '../../utils/claudeInChrome/browser/index.js'
 import { BASE_CHROME_PROMPT } from '../../utils/claudeInChrome/prompt.js'
 import { registerBundledSkill } from '../bundledSkills.js'
 import { shouldEnableClaudeInChromeSkill } from './claudeInChromeAccess.js'

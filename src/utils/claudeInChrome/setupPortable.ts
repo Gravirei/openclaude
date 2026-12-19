@@ -1,22 +1,17 @@
 import type { Dirent } from 'fs'
-import { readdir } from 'fs/promises'
+import { readdir, readFile } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 import { isFsInaccessible } from '../errors.js'
 
-export const CHROME_EXTENSION_URL = 'https://claude.ai/chrome'
+export const CHROME_EXTENSION_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md'
 
-// Production extension ID
-const PROD_EXTENSION_ID = 'fcoeoabgfenejglbffodgkkbkcdhcgfn'
-// Dev extension IDs (for internal use)
-const DEV_EXTENSION_ID = 'dihbgbndebgnbjfmelmegjepbnkhlgni'
-const ANT_EXTENSION_ID = 'dngcpimnedloihjnnfngkgjoidhnaolf'
-
-function getExtensionIds(): string[] {
-  return process.env.USER_TYPE === 'ant'
-    ? [PROD_EXTENSION_ID, DEV_EXTENSION_ID, ANT_EXTENSION_ID]
-    : [PROD_EXTENSION_ID]
-}
+/**
+ * Packed installs are found by manifest name, which also covers registered
+ * unpacked IDs under Extensions/. An explicitly configured ID is trusted as
+ * installed because unpacked extensions are not copied into the profile's
+ * Extensions directory.
+ */
 
 // Must match ChromiumBrowser from common.ts
 export type ChromiumBrowser =
@@ -148,16 +143,28 @@ export function getAllBrowserDataPathsPortable(): BrowserPath[] {
 export async function detectExtensionInstallationPortable(
   browserPaths: BrowserPath[],
   log?: Logger,
+  configuredExtensionId?: string,
 ): Promise<{
   isInstalled: boolean
   browser: ChromiumBrowser | null
 }> {
+  const explicitId =
+    configuredExtensionId ?? process.env.OPENCLAUDE_CHROME_EXTENSION_ID
+  if (explicitId) {
+    log?.(
+      `[OpenClaude in Chrome] Treating configured extension ID ${explicitId} as installed`,
+    )
+    return { isInstalled: true, browser: null }
+  }
+
   if (browserPaths.length === 0) {
     log?.(`[Claude in Chrome] No browser paths to check`)
     return { isInstalled: false, browser: null }
   }
 
-  const extensionIds = getExtensionIds()
+  const extensionIds: string[] = []
+  const openClaudeId = await findOpenClaudeExtensionId(browserPaths, log)
+  if (openClaudeId) extensionIds.push(openClaudeId)
 
   // Check each browser for the extension
   for (const { browser, path: browserBasePath } of browserPaths) {
@@ -214,13 +221,91 @@ export async function detectExtensionInstallationPortable(
 }
 
 /**
+ * Find the ID of an installed OpenClaude in Chrome extension by reading the
+ * manifest name in every browser profile. This works for unpacked development
+ * installs, whose generated IDs cannot be hardcoded in the native host
+ * manifest. An explicit `browserExtensionId` config value takes precedence.
+ */
+export async function findOpenClaudeExtensionId(
+  browserPaths: BrowserPath[],
+  log?: Logger,
+): Promise<string | null> {
+  for (const { browser, path: browserBasePath } of browserPaths) {
+    let profileEntries: Dirent[] = []
+    try {
+      profileEntries = await readdir(browserBasePath, { withFileTypes: true })
+    } catch (error) {
+      if (isFsInaccessible(error)) continue
+      throw error
+    }
+
+    const profiles = profileEntries
+      .filter(entry => entry.isDirectory())
+      .filter(
+        entry => entry.name === 'Default' || entry.name.startsWith('Profile '),
+      )
+      .map(entry => entry.name)
+
+    for (const profile of profiles) {
+      const extensionsRoot = join(browserBasePath, profile, 'Extensions')
+      let extensionIds: Dirent[] = []
+      try {
+        extensionIds = await readdir(extensionsRoot, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const entry of extensionIds) {
+        if (!entry.isDirectory()) continue
+        const extensionDir = join(extensionsRoot, entry.name)
+        let manifests: string[] = []
+        try {
+          // Chrome lays out extensions as Extensions/<id>/<version>/manifest.json.
+          const versionDirs = await readdir(extensionDir, { withFileTypes: true })
+          manifests = versionDirs
+            .filter(version => version.isDirectory())
+            .map(version => join(extensionDir, version.name, 'manifest.json'))
+        } catch {
+          continue
+        }
+        for (const manifestPath of manifests) {
+          try {
+            const raw = await readFile(manifestPath, 'utf8')
+            const manifest = JSON.parse(raw) as {
+              name?: string
+              short_name?: string
+            }
+            if (
+              manifest.name === 'OpenClaude in Chrome' ||
+              manifest.short_name === 'OpenClaude'
+            ) {
+              log?.(
+                `[OpenClaude in Chrome] Found extension ${entry.name} in ${browser} ${profile}`,
+              )
+              return entry.name
+            }
+          } catch {
+            // Not our extension, or unreadable manifest.
+          }
+        }
+      }
+    }
+  }
+  return null
+}
+
+/**
  * Simple wrapper that returns just the boolean result
  */
 export async function isChromeExtensionInstalledPortable(
   browserPaths: BrowserPath[],
   log?: Logger,
+  configuredExtensionId?: string,
 ): Promise<boolean> {
-  const result = await detectExtensionInstallationPortable(browserPaths, log)
+  const result = await detectExtensionInstallationPortable(
+    browserPaths,
+    log,
+    configuredExtensionId,
+  )
   return result.isInstalled
 }
 
@@ -228,7 +313,14 @@ export async function isChromeExtensionInstalledPortable(
  * Convenience function that gets browser paths automatically.
  * Use this when you don't need to provide custom browser paths.
  */
-export function isChromeExtensionInstalled(log?: Logger): Promise<boolean> {
+export function isChromeExtensionInstalled(
+  log?: Logger,
+  configuredExtensionId?: string,
+): Promise<boolean> {
   const browserPaths = getAllBrowserDataPathsPortable()
-  return isChromeExtensionInstalledPortable(browserPaths, log)
+  return isChromeExtensionInstalledPortable(
+    browserPaths,
+    log,
+    configuredExtensionId,
+  )
 }

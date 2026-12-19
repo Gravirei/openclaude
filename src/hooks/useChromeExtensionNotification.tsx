@@ -1,49 +1,46 @@
-import * as React from 'react';
-import { Text } from '../ink.js';
-import { isClaudeAISubscriber } from '../utils/auth.js';
-import { isChromeExtensionInstalled, shouldEnableClaudeInChrome } from '../utils/claudeInChrome/setup.js';
-import { isRunningOnHomespace } from '../utils/envUtils.js';
-import { useStartupNotification } from './notifs/useStartupNotification.js';
+import { Text } from '../ink.js'
+import {
+  isChromeExtensionInstalled,
+  shouldEnableClaudeInChrome,
+} from '../utils/claudeInChrome/setup.js'
+import { useStartupNotification } from './notifs/useStartupNotification.js'
+
+const EXTENSION_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md'
+
 function getChromeFlag(): boolean | undefined {
-  if (process.argv.includes('--chrome')) {
-    return true;
-  }
-  if (process.argv.includes('--no-chrome')) {
-    return false;
-  }
-  return undefined;
+  if (process.argv.includes('--chrome')) return true
+  if (process.argv.includes('--no-chrome')) return false
+  return undefined
 }
-export function useChromeExtensionNotification() {
-  useStartupNotification(_temp);
+
+export function useChromeExtensionNotification(): void {
+  useStartupNotification(checkExtension)
 }
-async function _temp() {
-  const chromeFlag = getChromeFlag();
-  if (!shouldEnableClaudeInChrome(chromeFlag)) {
-    return null;
-  }
-  if (true && !isClaudeAISubscriber()) {
+
+async function checkExtension() {
+  const chromeFlag = getChromeFlag()
+  if (!shouldEnableClaudeInChrome(chromeFlag)) return null
+
+  const installed = await isChromeExtensionInstalled()
+  if (!installed) {
     return {
-      key: "chrome-requires-subscription",
-      jsx: <Text color="error">Claude in Chrome requires a claude.ai subscription</Text>,
-      priority: "immediate" as const,
-      timeoutMs: 5000
-    };
+      key: 'openclaude-chrome-extension-not-detected',
+      jsx: (
+        <Text color="warning">
+          OpenClaude in Chrome extension not detected · {EXTENSION_URL}
+        </Text>
+      ),
+      priority: 'immediate' as const,
+      timeoutMs: 4_000,
+    }
   }
-  const installed = await isChromeExtensionInstalled();
-  if (!installed && !isRunningOnHomespace()) {
-    return {
-      key: "chrome-extension-not-detected",
-      jsx: <Text color="warning">Chrome extension not detected · https://claude.ai/chrome to install</Text>,
-      priority: "immediate" as const,
-      timeoutMs: 3000
-    };
-  }
+
   if (chromeFlag === undefined) {
     return {
-      key: "claude-in-chrome-default-enabled",
-      text: "Claude in Chrome enabled \xB7 /chrome",
-      priority: "low" as const
-    };
+      key: 'openclaude-chrome-default-enabled',
+      text: 'OpenClaude in Chrome enabled · /chrome',
+      priority: 'low' as const,
+    }
   }
-  return null;
+  return null
 }

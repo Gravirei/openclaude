@@ -15,7 +15,6 @@ for (const interactive of [false, true]) {
       mock.module(${modulePath('./claudeInChromeAccess.ts')}, () => ({
         shouldEnableClaudeInChromeSkill: () => true,
       }))
-      mock.module('@ant/claude-for-chrome-mcp', () => ({ BROWSER_TOOLS: [] }))
       ${interactive ? "globalThis.MACRO = { VERSION: 'test-version' }" : 'delete globalThis.MACRO'}
       const { setIsInteractive } = await import(${modulePath('../../bootstrap/state.ts')})
       const { initBundledSkills } = await import(${modulePath('./index.ts')})

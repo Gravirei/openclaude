@@ -1812,7 +1812,7 @@ const connectToServerMemoized = memoize(
           '../../utils/claudeInChrome/mcpServer.js'
         )
         const { createClaudeForChromeMcpServer } = await import(
-          '@ant/claude-for-chrome-mcp'
+          '../../utils/claudeInChrome/browser/index.js'
         )
         const { createLinkedTransportPair } = await import(
           './InProcessTransport.js'

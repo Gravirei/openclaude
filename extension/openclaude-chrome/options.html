@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>OpenClaude in Chrome — permissions</title>
+    <style>
+      body { font: 14px system-ui, sans-serif; max-width: 640px; margin: 32px auto; padding: 0 16px; }
+      h1 { font-size: 20px; }
+      .row { display: flex; gap: 8px; margin: 12px 0; }
+      input[type="text"] { flex: 1; padding: 6px; }
+      ul { padding-left: 20px; }
+      li { margin: 4px 0; }
+      button { cursor: pointer; padding: 6px 12px; }
+      .warn { color: #9a6700; }
+      #status { color: #555; min-height: 20px; }
+    </style>
+  </head>
+  <body>
+    <h1>OpenClaude in Chrome — site permissions</h1>
+    <p>
+      OpenClaude can only read and interact with pages on origins you allow here.
+      Tab listing, navigation and new tabs do not need a site permission.
+    </p>
+    <label><input type="checkbox" id="allowAll" /> Allow all sites (not recommended)</label>
+    <div class="row">
+      <input type="text" id="origin" placeholder="https://example.com" />
+      <button id="add">Add current tab origin</button>
+      <button id="save">Save</button>
+    </div>
+    <ul id="origins"></ul>
+    <h2>Interactive actions (click, type, navigate, scripts)</h2>
+    <p>
+      In the default ask mode, interactive actions are only allowed on origins
+      listed here. Switch OpenClaude to full access to skip this check.
+    </p>
+    <div class="row">
+      <button id="addAction">Allow actions on this origin</button>
+    </div>
+    <ul id="actionOrigins"></ul>
+    <p id="status" class="warn"></p>
+    <script src="options.js"></script>
+  </body>
+</html>

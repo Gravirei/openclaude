@@ -1,58 +1,115 @@
-import { c as _c } from "react-compiler-runtime";
-import type { ContentBlockParam } from '@anthropic-ai/sdk/resources/messages.mjs';
-import { useEffect, useRef } from 'react';
-import { callIdeRpc } from '../services/mcp/client.js';
-import type { ConnectedMCPServer, MCPServerConnection } from '../services/mcp/types.js';
-import type { PermissionMode } from '../types/permissions.js';
-import { CLAUDE_IN_CHROME_MCP_SERVER_NAME } from '../utils/claudeInChrome/common.js';
+import type { ContentBlockParam } from '@anthropic-ai/sdk/resources/messages.mjs'
+import { useEffect, useRef } from 'react'
+import { z } from 'zod/v4'
+import { callIdeRpc } from '../services/mcp/client.js'
+import type {
+  ConnectedMCPServer,
+  MCPServerConnection,
+} from '../services/mcp/types.js'
+import type { PermissionMode } from '../types/permissions.js'
+import {
+  CLAUDE_IN_CHROME_MCP_SERVER_NAME,
+  isTrackedClaudeInChromeTabId,
+} from '../utils/claudeInChrome/common.js'
+import { lazySchema } from '../utils/lazySchema.js'
+import { logError } from '../utils/log.js'
+import { enqueuePendingNotification } from '../utils/messageQueueManager.js'
 
-export function getClaudeInChromePermissionMode(toolPermissionMode: PermissionMode): 'ask' | 'skip_all_permission_checks' {
+// JSON-RPC notification sent by the OpenClaude in Chrome extension popup.
+const browserPromptNotificationSchema = lazySchema(() =>
+  z.object({
+    method: z.literal('notifications/message'),
+    params: z.object({
+      prompt: z.string(),
+      image: z
+        .object({
+          type: z.literal('base64'),
+          media_type: z.enum(['image/jpeg', 'image/png', 'image/gif', 'image/webp']),
+          data: z.string(),
+        })
+        .optional(),
+      tabId: z.number().optional(),
+    }),
+  }),
+)
+
+export function getClaudeInChromePermissionMode(
+  toolPermissionMode: PermissionMode,
+): 'ask' | 'skip_all_permission_checks' {
   return toolPermissionMode === 'fullAccess'
     ? 'skip_all_permission_checks'
-    : 'ask';
+    : 'ask'
 }
 
 /**
- * A hook that listens for prompt notifications from the Claude for Chrome extension,
- * enqueues them as user prompts, and syncs permission mode changes to the extension.
+ * Listens for prompt notifications from the OpenClaude Chrome extension,
+ * enqueues them as user prompts, and syncs permission mode to the extension.
  */
-export function usePromptsFromClaudeInChrome(mcpClients, toolPermissionMode) {
-  const $ = _c(6);
-  useRef(undefined);
-  let t0;
-  if ($[0] !== mcpClients) {
-    t0 = [mcpClients];
-    $[0] = mcpClients;
-    $[1] = t0;
-  } else {
-    t0 = $[1];
-  }
-  useEffect(_temp, t0);
-  let t1;
-  let t2;
-  if ($[2] !== mcpClients || $[3] !== toolPermissionMode) {
-    t1 = () => {
-      const chromeClient = findChromeClient(mcpClients);
-      if (!chromeClient) {
-        return;
-      }
-      const chromeMode = getClaudeInChromePermissionMode(toolPermissionMode);
-      callIdeRpc("set_permission_mode", {
-        mode: chromeMode
-      }, chromeClient);
-    };
-    t2 = [mcpClients, toolPermissionMode];
-    $[2] = mcpClients;
-    $[3] = toolPermissionMode;
-    $[4] = t1;
-    $[5] = t2;
-  } else {
-    t1 = $[4];
-    t2 = $[5];
-  }
-  useEffect(t1, t2);
+export function usePromptsFromClaudeInChrome(
+  mcpClients: MCPServerConnection[],
+  toolPermissionMode: PermissionMode,
+): void {
+  const mcpClientRef = useRef<ConnectedMCPServer | undefined>(undefined)
+
+  useEffect(() => {
+    const mcpClient = findBrowserClient(mcpClients)
+    if (mcpClientRef.current !== mcpClient) {
+      mcpClientRef.current = mcpClient
+    }
+    if (!mcpClient) return
+
+    mcpClient.client.setNotificationHandler(
+      browserPromptNotificationSchema(),
+      notification => {
+        if (mcpClientRef.current !== mcpClient) return
+        const { tabId, prompt, image } = notification.params
+        // Only accept prompts from tabs we have actually interacted with, so
+        // an unrelated extension notification cannot inject a user prompt.
+        if (typeof tabId !== 'number' || !isTrackedClaudeInChromeTabId(tabId)) {
+          return
+        }
+        try {
+          if (image) {
+            const contentBlocks: ContentBlockParam[] = [
+              { type: 'text', text: prompt },
+              {
+                type: 'image',
+                source: {
+                  type: image.type,
+                  media_type: image.media_type,
+                  data: image.data,
+                },
+              },
+            ]
+            enqueuePendingNotification({ value: contentBlocks, mode: 'prompt' })
+          } else {
+            enqueuePendingNotification({ value: prompt, mode: 'prompt' })
+          }
+        } catch (error) {
+          logError(error)
+        }
+      },
+    )
+  }, [mcpClients])
+
+  useEffect(() => {
+    const chromeClient = findBrowserClient(mcpClients)
+    if (!chromeClient) return
+    const chromeMode = getClaudeInChromePermissionMode(toolPermissionMode)
+    void callIdeRpc(
+      'set_permission_mode',
+      { mode: chromeMode },
+      chromeClient,
+    )
+  }, [mcpClients, toolPermissionMode])
 }
-function _temp() {}
-function findChromeClient(clients: MCPServerConnection[]): ConnectedMCPServer | undefined {
-  return clients.find((client): client is ConnectedMCPServer => client.type === 'connected' && client.name === CLAUDE_IN_CHROME_MCP_SERVER_NAME);
+
+function findBrowserClient(
+  clients: MCPServerConnection[],
+): ConnectedMCPServer | undefined {
+  return clients.find(
+    (client): client is ConnectedMCPServer =>
+      client.type === 'connected' &&
+      client.name === CLAUDE_IN_CHROME_MCP_SERVER_NAME,
+  )
 }

@@ -74,7 +74,7 @@ import {
 import { canUserConfigureAdvisor, getInitialAdvisorSetting, isAdvisorEnabled, isValidAdvisorModel, modelSupportsAdvisor } from './utils/advisor.js';
 import { isAgentSwarmsEnabled } from './utils/agentSwarmsEnabled.js';
 import { count, uniq } from './utils/array.js';
-import { getSubscriptionType, isClaudeAISubscriber, prefetchAwsCredentialsAndBedRockInfoIfSafe, prefetchGcpCredentialsIfSafe, validateForceLoginOrg } from './utils/auth.js';
+import { getSubscriptionType, prefetchAwsCredentialsAndBedRockInfoIfSafe, prefetchGcpCredentialsIfSafe, validateForceLoginOrg } from './utils/auth.js';
 import { checkHasTrustDialogAccepted, getGlobalConfig, getRemoteControlAtStartup, hasAcknowledgedCodeMode, isAutoUpdaterDisabled, markCodeModeAcknowledged, saveGlobalConfig } from './utils/config.js';
 import { seedEarlyInput, stopCapturingEarlyInput } from './utils/earlyInput.js';
 import { clampUltracodeEffort, getInitialEffortSetting, parseEffortValue } from './utils/effort.js';
@@ -1543,7 +1543,10 @@ async function run(): Promise<CommanderCommand> {
     const claudeInChromeStartupMode = resolveClaudeInChromeStartupMode({
       explicitEnabled: shouldEnableClaudeInChrome(chromeOpts.chrome),
       autoEnabled: shouldAutoEnableClaudeInChrome(),
-      hasClaudeInChromeAccess: isClaudeAISubscriber()
+      // Browser automation is a first-party feature; it does not require a
+      // claude.ai subscription. Explicit flags and config opt-outs are handled
+      // by shouldEnableClaudeInChrome / shouldAutoEnableClaudeInChrome.
+      hasClaudeInChromeAccess: true
     });
     const enableClaudeInChrome = claudeInChromeStartupMode === 'explicit';
     if (claudeInChromeStartupMode === 'explicit') {

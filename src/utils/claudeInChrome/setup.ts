@@ -1,4 +1,3 @@
-import { BROWSER_TOOLS } from '@ant/claude-for-chrome-mcp'
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
@@ -16,6 +15,7 @@ import { isEnvDefinedFalsy, isEnvTruthy } from '../envUtils.js'
 import { execFileNoThrowWithCwd } from '../execFileNoThrow.js'
 import { getPlatform } from '../platform.js'
 import { jsonStringify } from '../slowOperations.js'
+import { BROWSER_TOOLS } from './browser/index.js'
 import {
   CLAUDE_IN_CHROME_MCP_SERVER_NAME,
   getAllBrowserDataPaths,
@@ -28,11 +28,14 @@ import {
   resolveClaudeInChromeLaunches,
 } from './launch.js'
 import { getChromeSystemPrompt } from './prompt.js'
-import { isChromeExtensionInstalledPortable } from './setupPortable.js'
+import {
+  findOpenClaudeExtensionId,
+  isChromeExtensionInstalledPortable,
+} from './setupPortable.js'
 
-const CHROME_EXTENSION_RECONNECT_URL = 'https://clau.de/chrome/reconnect'
-
-const NATIVE_HOST_IDENTIFIER = 'com.anthropic.claude_code_browser_extension'
+const CHROME_EXTENSION_RECONNECT_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md'
+const CHROME_EXTENSION_ID_ENV = 'OPENCLAUDE_CHROME_EXTENSION_ID'
+const NATIVE_HOST_IDENTIFIER = 'com.openclaude.browser_extension'
 const NATIVE_HOST_MANIFEST_NAME = `${NATIVE_HOST_IDENTIFIER}.json`
 
 export function shouldEnableClaudeInChrome(chromeFlag?: boolean): boolean {
@@ -114,7 +117,7 @@ export function setupClaudeInChrome(): {
   pendingClaudeInChromeSetup = createWrapperScript(launches.nativeHost)
     .then(manifestBinaryPath => {
       logForDebugging(
-        `[Claude in Chrome] Setup launch configuration: ${jsonStringify(launches)}`,
+        `[OpenClaude in Chrome] Setup launch configuration: ${jsonStringify(launches)}`,
       )
       if (
         isEnvTruthy(
@@ -127,7 +130,7 @@ export function setupClaudeInChrome(): {
     })
     .catch(e =>
       logForDebugging(
-        `[Claude in Chrome] Failed to install native host: ${e}`,
+        `[OpenClaude in Chrome] Failed to install native host: ${e}`,
         { level: 'error' },
       ),
     )
@@ -170,23 +173,28 @@ export async function installChromeNativeHostManifest(
 ): Promise<void> {
   const manifestDirs = getNativeMessagingHostsDirs()
   if (manifestDirs.length === 0) {
-    throw Error('Claude in Chrome Native Host not supported on this platform')
+    throw Error('OpenClaude in Chrome Native Host not supported on this platform')
+  }
+
+  const configuredId =
+    process.env[CHROME_EXTENSION_ID_ENV] ?? getGlobalConfig().browserExtensionId
+  const extensionId =
+    configuredId ??
+    (await findOpenClaudeExtensionId(getAllBrowserDataPaths(), logForDebugging))
+  if (!extensionId) {
+    logForDebugging(
+      `[OpenClaude in Chrome] No extension ID found. Install the OpenClaude in Chrome extension or set ${CHROME_EXTENSION_ID_ENV}; skipping native host manifest.`,
+      { level: 'error' },
+    )
+    return
   }
 
   const manifest = {
     name: NATIVE_HOST_IDENTIFIER,
-    description: 'Claude Code Browser Extension Native Host',
+    description: 'OpenClaude in Chrome Native Host',
     path: manifestBinaryPath,
     type: 'stdio',
-    allowed_origins: [
-      `chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/`, // PROD_EXTENSION_ID
-      ...(process.env.USER_TYPE === 'ant'
-        ? [
-            'chrome-extension://dihbgbndebgnbjfmelmegjepbnkhlgni/', // DEV_EXTENSION_ID
-            'chrome-extension://dngcpimnedloihjnnfngkgjoidhnaolf/', // ANT_EXTENSION_ID
-          ]
-        : []),
-    ],
+    allowed_origins: [`chrome-extension://${extensionId}/`],
   }
 
   const manifestContent = jsonStringify(manifest, null, 2)
@@ -208,13 +216,13 @@ export async function installChromeNativeHostManifest(
       await mkdir(manifestDir, { recursive: true })
       await writeFile(manifestPath, manifestContent)
       logForDebugging(
-        `[Claude in Chrome] Installed native host manifest at: ${manifestPath}`,
+        `[OpenClaude in Chrome] Installed native host manifest at: ${manifestPath}`,
       )
       anyManifestUpdated = true
     } catch (error) {
       // Log but don't fail - the browser might not be installed
       logForDebugging(
-        `[Claude in Chrome] Failed to install manifest at ${manifestPath}: ${error}`,
+        `[OpenClaude in Chrome] Failed to install manifest at ${manifestPath}: ${error}`,
       )
     }
   }
@@ -230,12 +238,12 @@ export async function installChromeNativeHostManifest(
     void isChromeExtensionInstalled().then(isInstalled => {
       if (isInstalled) {
         logForDebugging(
-          `[Claude in Chrome] First-time install detected, opening reconnect page in browser`,
+          `[OpenClaude in Chrome] First-time install detected, opening reconnect page in browser`,
         )
         void openInChrome(CHROME_EXTENSION_RECONNECT_URL)
       } else {
         logForDebugging(
-          `[Claude in Chrome] First-time install detected, but extension not installed, skipping reconnect`,
+          `[OpenClaude in Chrome] First-time install detected, but extension not installed, skipping reconnect`,
         )
       }
     })
@@ -264,11 +272,11 @@ function registerWindowsNativeHosts(manifestPath: string): void {
     ]).then(result => {
       if (result.code === 0) {
         logForDebugging(
-          `[Claude in Chrome] Registered native host for ${browser} in Windows registry: ${fullKey}`,
+          `[OpenClaude in Chrome] Registered native host for ${browser} in Windows registry: ${fullKey}`,
         )
       } else {
         logForDebugging(
-          `[Claude in Chrome] Failed to register native host for ${browser} in Windows registry: ${result.stderr}`,
+          `[OpenClaude in Chrome] Failed to register native host for ${browser} in Windows registry: ${result.stderr}`,
         )
       }
     })
@@ -322,9 +330,13 @@ export async function isChromeExtensionInstalled(): Promise<boolean> {
   const browserPaths = getAllBrowserDataPaths()
   if (browserPaths.length === 0) {
     logForDebugging(
-      `[Claude in Chrome] Unsupported platform for extension detection: ${getPlatform()}`,
+      `[OpenClaude in Chrome] Unsupported platform for extension detection: ${getPlatform()}`,
     )
     return false
   }
-  return isChromeExtensionInstalledPortable(browserPaths, logForDebugging)
+  return isChromeExtensionInstalledPortable(
+    browserPaths,
+    logForDebugging,
+    getGlobalConfig().browserExtensionId,
+  )
 }

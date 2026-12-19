@@ -130,7 +130,7 @@ export const commands: SlashCommand[] = [
   { name: 'agents', description: 'Manage agent configurations', category: 'tools' },
   { name: 'hooks', description: 'View hook configurations for tool events', category: 'tools' },
   { name: 'permissions', description: 'Manage allow & deny tool permission rules', category: 'tools' },
-  { name: 'chrome', description: 'Claude in Chrome (Beta) settings', category: 'tools' },
+  { name: 'chrome', description: 'OpenClaude in Chrome (Beta) settings', category: 'tools' },
 
   // ── ui & customization ───────────────────────────────────────────────
   { name: 'config', description: 'Open the config panel', category: 'customization' },

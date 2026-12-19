@@ -89,6 +89,7 @@ const messageSchema = lazySchema(() =>
 )
 
 type ToolRequest = {
+  requestId?: number
   method: string
   params?: unknown
 }
@@ -402,6 +403,7 @@ class ChromeNativeHost {
           sendChromeMessage(
             jsonStringify({
               type: 'tool_request',
+              requestId: request.requestId,
               method: request.method,
               params: request.params,
             }),

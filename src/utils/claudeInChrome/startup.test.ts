@@ -31,8 +31,6 @@ async function runSetupFixture(mode: 'existing' | 'missing'): Promise<void> {
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-mock.module('@ant/claude-for-chrome-mcp', () => ({ BROWSER_TOOLS: [] }))
-
 const envUtilsUrl = process.env.TEST_ENV_UTILS_URL
 const setupUrl = process.env.TEST_SETUP_MODULE_URL
 if (!envUtilsUrl || !setupUrl) throw new Error('Missing fixture module URL')
@@ -110,7 +108,7 @@ test('isolated Claude-in-Chrome setup', async () => {
       )
     }
     if (mode === 'existing') {
-      const marker = '[Claude in Chrome] Setup launch configuration: '
+      const marker = '[OpenClaude in Chrome] Setup launch configuration: '
       const receiptLine = (result.stderr ?? '')
         .split(/\r?\n/)
         .find(line => line.includes(marker))
