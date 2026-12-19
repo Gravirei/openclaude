@@ -37,13 +37,36 @@ bypasses this check.
 
 ## Tools
 
-MVP: `tabs_context_mcp`, `tabs_create_mcp`, `navigate`, `read_page`,
-`get_page_text`, `find`, `computer` (click/type/key/scroll/wait/drag/screenshot),
-`javascript_tool`, `read_console_messages`, `read_network_requests`,
-`resize_window`.
+Core tools: `tabs_context_mcp`, `tabs_create_mcp`, `navigate`,
+`read_page`, `get_page_text`, `find`, `computer`, `javascript_tool`,
+`read_console_messages`, `read_network_requests`, `resize_window`.
 
-Console and network reads are collected by the content script from the current
-page lifetime; they are not a full DevTools trace.
+- `navigate` supports `action: "goto" | "back" | "forward" | "reload"` and waits
+  for the page load to finish, returning the final URL and title.
+- `read_page` uses the Chrome accessibility tree over CDP with
+  `depth`, `filter: "interactive"`, and `ref_id` subtree support, including
+  same-origin frames and open shadow DOM. Refs stay scoped to the tab snapshot.
+- `find` ranks matches by accessible name/role/value/description and returns
+  refs (including on-demand refs for matching text nodes).
+- `computer` supports `left_click`, `right_click`, `double_click`,
+  `triple_click`, `middle_click`, `hover`, `left_click_drag`, `type`, `key`
+  (combos like `Meta+A`), `scroll`, `scroll_to`, `wait`, `zoom`, and
+  `screenshot`. Input is dispatched through CDP so events are trusted.
+- Screenshots support `format` (`png`/`jpeg`), `quality`, `full_page`,
+  `ref`/`clip` regions, and `save_path` (written by the CLI under the working
+  directory after credential and symlink checks). Images are scaled down to fit
+  the 1 MB bridge frame limit.
+- Console and network reads use CDP `Runtime`, `Log`, and `Network` events with
+  per-tab 1000-entry ring buffers, filtering, `clear`, and header redaction
+  (`cookie`, `authorization`, `set-cookie`, and similar headers are never
+  returned). Buffers reset on main-frame navigation.
+
+Chrome shows its "debugging this browser" infobar while the extension is
+attached through the `debugger` permission. The extension detaches on tab
+close, idle timeout, `session_reset`, and when the CLI disconnects. When the
+debugger cannot attach (for example because DevTools is already open on the
+tab), page tools fall back to the content script; console/network capture in
+that fallback covers only the current page lifetime.
 
 ## Sending prompts
 

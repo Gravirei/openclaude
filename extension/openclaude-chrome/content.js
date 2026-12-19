@@ -88,11 +88,29 @@
     }
     if (action === 'scroll') {
       const dir = params.scroll_direction || 'down'
-      const amount = 400
+      const amount = Number(params.scroll_amount ?? params.amount) || 400
       const dx = dir === 'left' ? -amount : dir === 'right' ? amount : 0
       const dy = dir === 'up' ? -amount : dir === 'down' ? amount : 0
       window.scrollBy(dx, dy)
       return `scrolled ${dir}`
+    }
+    if (action === 'scroll_to') {
+      const target = resolveTarget(params)
+      target.scrollIntoView?.({ block: 'center', inline: 'center' })
+      return 'scrolled element into view'
+    }
+    if (action === 'hover') {
+      const target = resolveTarget(params)
+      const rect = target.getBoundingClientRect()
+      const x = rect.left + rect.width / 2
+      const y = rect.top + rect.height / 2
+      for (const type of ['mouseover', 'mousemove']) {
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }))
+      }
+      return `hovered ${target.tagName.toLowerCase()}`
+    }
+    if (action === 'zoom') {
+      throw new Error('zoom requires debugger access to this tab')
     }
     if (action === 'screenshot') return 'SCREENSHOT_FROM_BACKGROUND'
 
@@ -136,14 +154,15 @@
       left_click: 0,
       right_click: 2,
       double_click: 0,
+      triple_click: 0,
       middle_click: 1,
     }
     const button = clickMap[action]
     if (button === undefined) throw new Error(`Unsupported computer action: ${action}`)
     target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button }))
     target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button }))
-    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button }))
-    if (action === 'double_click') {
+    const clicks = action === 'triple_click' ? 3 : action === 'double_click' ? 2 : 1
+    for (let i = 0; i < clicks; i++) {
       target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button }))
     }
     return `${action} on ${target.tagName.toLowerCase()}`
@@ -167,20 +186,39 @@
         return computer(params)
       case 'read_console_messages': {
         const pattern = params.pattern ? new RegExp(params.pattern, 'i') : null
-        const entries = consoleEntries.filter(
-          entry =>
-            (!params.onlyErrors || entry.level === 'error') &&
-            (!pattern || pattern.test(entry.text)),
-        )
+        const wantedLevel =
+          params.level === 'warning' ? 'warn' : params.level
+        let entries = consoleEntries.filter(entry => {
+          if (params.onlyErrors && entry.level !== 'error') return false
+          if (wantedLevel && entry.level !== wantedLevel) return false
+          if (pattern && !pattern.test(entry.text)) return false
+          return true
+        })
+        if (typeof params.limit === 'number' && params.limit > 0) {
+          entries = entries.slice(-params.limit)
+        }
+        if (params.clear) consoleEntries.length = 0
         return entries.map(e => `[${e.level}] ${e.text}`).join('\n') || '(no console messages)'
       }
       case 'read_network_requests': {
         const pattern = params.urlPattern ? new RegExp(params.urlPattern, 'i') : null
-        const entries = performance
+        const wantedType = String(params.resourceType || params.type || '').toLowerCase()
+        let entries = performance
           .getEntriesByType('resource')
-          .filter(entry => !pattern || pattern.test(entry.name))
-          .map(entry => `${entry.initiatorType} ${entry.name}`)
-        return entries.join('\n') || '(no network requests recorded)'
+          .filter(entry => {
+            if (pattern && !pattern.test(entry.name)) return false
+            if (wantedType && String(entry.initiatorType || '').toLowerCase() !== wantedType) {
+              return false
+            }
+            return true
+          })
+        if (typeof params.limit === 'number' && params.limit > 0) {
+          entries = entries.slice(-params.limit)
+        }
+        if (params.clear) {
+          if (performance.clearResourceTimings) performance.clearResourceTimings()
+        }
+        return entries.map(entry => `${entry.initiatorType} ${entry.name}`).join('\n') || '(no network requests recorded)'
       }
       default:
         throw new Error(`Unsupported page tool: ${method}`)

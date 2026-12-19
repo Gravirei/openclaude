@@ -56,7 +56,7 @@ export function OpenClaudeInChromeOnboarding(t0) {
   }
   let t5;
   if ($[6] !== t4) {
-    t5 = <Text>OpenClaude in Chrome works with the OpenClaude extension to let you control your browser directly from OpenClaude. You can navigate websites, fill forms, capture screenshots, record GIFs, and debug with console logs and network requests.{t4}</Text>;
+    t5 = <Text>OpenClaude in Chrome works with the OpenClaude extension to let you control your browser directly from OpenClaude. You can navigate websites, fill forms, capture screenshots, record GIFs, and debug with console logs and network requests. Chrome displays a "debugging this browser" infobar while OpenClaude is attached to a tab.{t4}</Text>;
     $[6] = t4;
     $[7] = t5;
   } else {

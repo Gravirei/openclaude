@@ -1,9 +1,12 @@
 // MV3 service worker: native messaging bridge + tool dispatcher.
 
+import { CdpManager } from './cdp.js'
+
 const NATIVE_HOST = 'com.openclaude.browser_extension'
 const PROTOCOL_VERSION = 2
 const MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 const MAX_UPLOAD_CHUNK_SIZE = 512 * 1024
+const MAX_SCREENSHOT_BASE64 = 850_000
 const PENDING_UPLOAD_TTL_MS = 2 * 60 * 1000
 const MAX_COMPLETED_UPLOADS = 5
 const COMPLETED_UPLOAD_TTL_MS = 10 * 60 * 1000
@@ -28,6 +31,8 @@ const completedUploads = new Map()
 function log(...args) {
   console.log('[OpenClaude in Chrome]', ...args)
 }
+
+const cdp = new CdpManager({ log })
 
 function detectBrowserName() {
   const ua = navigator.userAgent || ''
@@ -317,9 +322,11 @@ async function onNativeMessage(message) {
       return
     case 'session_reset':
       log('received session reset')
+      void cdp.detachAll()
       return
     case 'mcp_disconnected':
       clearUploadState()
+      void cdp.detachAll()
       return
     case 'tool_request': {
       const { requestId, method, params } = message
@@ -381,7 +388,7 @@ function permissionError(tab) {
 function isMutatingAction(method, params) {
   if (method === 'javascript_tool') return true
   if (method === 'computer') {
-    return params.action !== 'screenshot' && params.action !== 'wait'
+    return !['screenshot', 'wait', 'zoom'].includes(params.action)
   }
   return false
 }
@@ -456,6 +463,52 @@ function executeJavascript(tabId, code) {
   }).then(results => results?.[0]?.result ?? '(no result)')
 }
 
+function bytesToBase64(bytes) {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const chunk = bytes.subarray(offset, offset + chunkSize)
+    binary += String.fromCharCode(...chunk)
+  }
+  return btoa(binary)
+}
+
+async function capImageDataUrl(dataUrl, maxBase64 = MAX_SCREENSHOT_BASE64) {
+  const match = /^data:([^;]+);base64,(.*)$/.exec(String(dataUrl))
+  const mimeType = match?.[1] || 'image/png'
+  const data = match ? match[2] : String(dataUrl)
+  if (data.length <= maxBase64) return { data, mimeType }
+  if (
+    typeof createImageBitmap !== 'function' ||
+    typeof OffscreenCanvas !== 'function'
+  ) {
+    throw new Error('Screenshot is too large to transfer over the browser bridge')
+  }
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index)
+  }
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }))
+  let scale = Math.sqrt(maxBase64 / data.length) * 0.9
+  for (let attempt = 0; attempt < 7; attempt++) {
+    const width = Math.max(1, Math.floor(bitmap.width * scale))
+    const height = Math.max(1, Math.floor(bitmap.height * scale))
+    const canvas = new OffscreenCanvas(width, height)
+    const context = canvas.getContext('2d')
+    if (!context) break
+    context.drawImage(bitmap, 0, 0, width, height)
+    const blob = await canvas.convertToBlob({ type: mimeType })
+    const buffer = await blob.arrayBuffer()
+    const encoded = bytesToBase64(new Uint8Array(buffer))
+    if (encoded.length <= maxBase64) {
+      return { data: encoded, mimeType: blob.type || mimeType }
+    }
+    scale *= 0.7
+  }
+  throw new Error('Screenshot is too large to transfer over the browser bridge')
+}
+
 async function handleTool(method, params) {
   if (PAGE_TOOLS.has(method)) {
     const tab = await resolveTab(params)
@@ -466,26 +519,36 @@ async function handleTool(method, params) {
         params.permissionMode || permissionMode,
       )
     }
-    if (
-      method === 'computer' &&
-      params.action === 'screenshot'
-    ) {
+    if (method === 'javascript_tool') {
+      return executeJavascript(tab.id, params.text)
+    }
+    if (method === 'computer' && (params.action === 'screenshot' || params.action === 'zoom')) {
+      try {
+        const result = await cdp.handlePageTool(tab.id, method, params)
+        if (result != null) return result
+      } catch (error) {
+        if (params.action === 'zoom') throw error
+        log('CDP screenshot failed, falling back:', String(error))
+      }
+      if (params.action === 'zoom') {
+        throw new Error('zoom requires debugger access to this tab')
+      }
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
         format: 'png',
       })
+      const capped = await capImageDataUrl(dataUrl)
       return {
         content: [
           {
             type: 'image',
-            data: String(dataUrl).replace(/^data:image\/png;base64,/, ''),
-            mimeType: 'image/png',
+            data: capped.data,
+            mimeType: capped.mimeType,
           },
         ],
       }
     }
-    if (method === 'javascript_tool') {
-      return executeJavascript(tab.id, params.text)
-    }
+    const cdpResult = await cdp.handlePageTool(tab.id, method, params)
+    if (cdpResult != null) return cdpResult
     return pageTool(tab.id, method, params)
   }
 
@@ -520,19 +583,49 @@ async function handleTool(method, params) {
     }
     case 'navigate': {
       const tab = await resolveTab(params)
-      if (!params.url) throw new Error('navigate requires a url')
-      let targetOrigin = ''
-      try {
-        targetOrigin = new URL(String(params.url), tab.url || undefined).origin
-      } catch {
-        // Non-URL schemes have no origin and cannot be allowed for actions.
+      const action = String(params.action || 'goto')
+      if (!['goto', 'back', 'forward', 'reload'].includes(action)) {
+        throw new Error(`Unsupported navigation action: ${action}`)
+      }
+      if (action === 'goto' && !params.url) {
+        throw new Error('navigate requires a url for goto')
+      }
+      let targetOrigin = originFromUrl(tab.url)
+      if (action === 'goto') {
+        try {
+          targetOrigin = new URL(String(params.url), tab.url || undefined).origin
+        } catch {
+          // Non-URL schemes have no origin and cannot be allowed for actions.
+          targetOrigin = ''
+        }
       }
       await assertActionAllowed(
         targetOrigin,
         params.permissionMode || permissionMode,
       )
-      await chrome.tabs.update(tab.id, { url: String(params.url) })
-      return `Navigated tab ${tab.id} to ${params.url}`
+      const cdpWait = await cdp.prepareLoadWait(tab.id)
+      const tabWait = prepareTabLoadWait(tab.id)
+      try {
+        if (action === 'goto') {
+          await chrome.tabs.update(tab.id, { url: String(params.url) })
+        } else if (action === 'back') {
+          await chrome.tabs.goBack(tab.id)
+        } else if (action === 'forward') {
+          await chrome.tabs.goForward(tab.id)
+        } else {
+          await chrome.tabs.reload(tab.id)
+        }
+        const waits = [tabWait.promise]
+        if (cdpWait) waits.push(cdpWait.promise)
+        await Promise.race(waits)
+      } finally {
+        cdpWait?.cancel?.()
+        tabWait.cancel()
+      }
+      const finalTab = await chrome.tabs.get(tab.id)
+      const finalUrl = finalTab.url || String(params.url || '')
+      const titleLine = finalTab.title ? `\nTitle: ${finalTab.title}` : ''
+      return `Navigated tab ${tab.id} to ${finalUrl}${titleLine}`
     }
     case 'resize_window': {
       const tab = await resolveTab(params)
@@ -549,6 +642,30 @@ async function handleTool(method, params) {
     default:
       throw new Error(`Unknown browser tool: ${method}`)
   }
+}
+
+function prepareTabLoadWait(tabId, timeoutMs = 15_000) {
+  let settled = false
+  let timer = null
+  let listener = null
+  let resolvePromise
+  const promise = new Promise(resolve => {
+    resolvePromise = ok => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      if (listener) chrome.tabs.onUpdated.removeListener(listener)
+      resolve(ok)
+    }
+    listener = (id, changeInfo) => {
+      if (id === tabId && changeInfo.status === 'complete') {
+        resolvePromise(true)
+      }
+    }
+    chrome.tabs.onUpdated.addListener(listener)
+    timer = setTimeout(() => resolvePromise(false), timeoutMs)
+  })
+  return { promise, cancel: () => resolvePromise(false) }
 }
 
 // Prompt notifications from the popup are forwarded over native messaging;

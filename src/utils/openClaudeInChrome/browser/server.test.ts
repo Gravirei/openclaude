@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { z } from 'zod/v4'
 import { createLinkedTransportPair } from '../../../services/mcp/InProcessTransport.js'
 import { createOpenClaudeInChromeMcpServer } from './server.js'
@@ -63,7 +63,13 @@ describe.skipIf(process.platform === 'win32')('browser MCP server', () => {
     requests = []
   })
 
-  async function startHost(): Promise<string> {
+  async function startHost(
+    contentFor?: (request: {
+      requestId: number
+      method: string
+      params?: Record<string, unknown>
+    }) => unknown[],
+  ): Promise<string> {
     dir = mkdtempSync(join(tmpdir(), 'openclaude-browser-mcp-'))
     requests = []
     const socketPath = join(dir, 'host.sock')
@@ -91,10 +97,13 @@ describe.skipIf(process.platform === 'win32')('browser MCP server', () => {
           }
           if (typeof request.requestId !== 'number') continue
           requests.push(request)
+          const content = contentFor
+            ? contentFor(request)
+            : [{ type: 'text', text: `${request.method}:ok` }]
           socket.write(
             encodeFrame({
               requestId: request.requestId,
-              content: [{ type: 'text', text: `${request.method}:ok` }],
+              content,
             }),
           )
         }
@@ -199,6 +208,43 @@ describe.skipIf(process.platform === 'win32')('browser MCP server', () => {
     })
     expect(result.isError).toBe(true)
     expect(JSON.stringify(result.content)).toContain('Extension is not connected')
+    await client.close()
+  })
+
+  test('saves screenshots to a safe save_path and rejects unsafe paths', async () => {
+    const imageData = Buffer.from('hello-image').toString('base64')
+    const socketPath = await startHost(request => {
+      if (request.method === 'computer') {
+        return [
+          { type: 'image', data: imageData, mimeType: 'image/png' },
+          { type: 'text', text: 'Captured' },
+        ]
+      }
+      return [{ type: 'text', text: `${request.method}:ok` }]
+    })
+    const { client } = await connectClient(socketPath)
+    const shotDir = mkdtempSync(join(process.cwd(), '.tmp-m1-shot-'))
+    try {
+      const savePath = relative(process.cwd(), join(shotDir, 'shot.png'))
+      const result = await client.callTool({
+        name: 'computer',
+        arguments: { action: 'screenshot', save_path: savePath },
+      })
+      expect(result.isError).toBeUndefined()
+      expect(JSON.stringify(result.content)).toContain('Saved screenshot to')
+      expect(readFileSync(join(shotDir, 'shot.png')).toString()).toBe(
+        'hello-image',
+      )
+
+      const invalid = await client.callTool({
+        name: 'computer',
+        arguments: { action: 'screenshot', save_path: '../escape.png' },
+      })
+      expect(invalid.isError).toBe(true)
+      expect(JSON.stringify(invalid.content)).toContain('Invalid save_path')
+    } finally {
+      rmSync(shotDir, { recursive: true, force: true })
+    }
     await client.close()
   })
 })

@@ -8,6 +8,10 @@ import {
 import { zodToJsonSchema } from '../../zodToJsonSchema.js'
 import { BrowserRegistry } from './registry.js'
 import {
+  resolveSafeScreenshotPath,
+  saveScreenshotContent,
+} from './screenshot.js'
+import {
   BROWSER_TOOLS,
   getBrowserTool,
   parseBrowserToolArgs,
@@ -122,18 +126,69 @@ export function createOpenClaudeInChromeMcpServer(
       if (!parsed.success) {
         return textResult(`Invalid arguments for ${name}: ${parsed.error}`, true)
       }
+      const toolArgs = parsed.value as Record<string, unknown>
+      let screenshotSavePath: string | undefined
+      if (name === 'computer' && toolArgs.save_path !== undefined) {
+        if (
+          toolArgs.action !== 'screenshot' &&
+          toolArgs.action !== 'zoom'
+        ) {
+          return textResult(
+            'save_path is only supported for screenshot and zoom actions',
+            true,
+          )
+        }
+        try {
+          screenshotSavePath = await resolveSafeScreenshotPath(
+            String(toolArgs.save_path),
+          )
+        } catch (error) {
+          return textResult(
+            `Invalid save_path: ${(error as Error).message}`,
+            true,
+          )
+        }
+      }
 
       try {
         const payload = await registry.call(name, {
-          ...(parsed.value as Record<string, unknown>),
+          ...toolArgs,
           permissionMode,
           clientTypeId: context.clientTypeId,
         })
+        let resultPayload: ToolResultPayload = payload
+        if (screenshotSavePath) {
+          try {
+            const saved = await saveScreenshotContent(
+              payload.content,
+              screenshotSavePath,
+            )
+            resultPayload = {
+              ...payload,
+              content: [
+                ...(payload.content ?? []),
+                { type: 'text', text: `Saved screenshot to ${saved.path}` },
+              ],
+            }
+          } catch (error) {
+            resultPayload = {
+              ...payload,
+              content: [
+                ...(payload.content ?? []),
+                {
+                  type: 'text',
+                  text: `Failed to save screenshot: ${(error as Error).message}`,
+                },
+              ],
+              isError: true,
+            }
+          }
+        }
         context.trackEvent('chrome_tool_call', {
           tool_name: name,
-          success: payload.isError !== true,
+          success: resultPayload.isError !== true,
         })
-        return toCallToolResult(payload)
+        return toCallToolResult(resultPayload)
       } catch (error) {
         const message = (error as Error).message
         context.trackEvent('chrome_tool_call', {

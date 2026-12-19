@@ -22,43 +22,69 @@ const definitions = {
     inputSchema: z.object({ url: z.string().optional() }),
   },
   navigate: {
-    description: 'Navigate a tab to a URL.',
-    inputSchema: z.object({ url: z.string(), tabId }),
+    description:
+      'Navigate a tab: go to a URL (action "goto", default), or go back, forward, or reload. Waits for the page load to finish and returns the final URL and title.',
+    inputSchema: z.object({
+      url: z.string().optional(),
+      action: z.enum(['goto', 'back', 'forward', 'reload']).optional(),
+      tabId,
+    }),
   },
   read_page: {
     description:
-      'Read the current page as an accessibility-oriented snapshot with element references. Use the refs with the computer tool.',
-    inputSchema: z.object({ tabId }),
+      'Read the current page as an accessibility-oriented snapshot with element references. Supports depth, filter="interactive", and ref_id for a subtree. Use the refs with the computer tool.',
+    inputSchema: z.object({
+      tabId,
+      depth: z.number().int().min(0).optional(),
+      filter: z.enum(['all', 'interactive']).optional(),
+      ref_id: z.string().optional(),
+    }),
   },
   get_page_text: {
     description: 'Get the plain text of the current page.',
     inputSchema: z.object({ tabId }),
   },
   find: {
-    description: 'Find text on the current page and return matching elements with refs.',
+    description:
+      'Find elements matching text by accessible name, role, value, or description and return matching refs.',
     inputSchema: z.object({ query: z.string(), tabId }),
   },
   computer: {
     description:
-      'Interact with the page: click by ref or coordinate, type, send keys, scroll, wait, drag, or take a screenshot. Prefer refs from read_page over raw coordinates.',
+      'Interact with the page: click by ref or coordinate, hover, drag, type, send keys, scroll, scroll_to, wait, zoom, or take a screenshot. Prefer refs from read_page over raw coordinates. Screenshots support format (png/jpeg), quality, full_page, ref/clip regions, and save_path to write the image under the working directory.',
     inputSchema: z.object({
       action: z.enum([
         'left_click',
         'right_click',
         'double_click',
+        'triple_click',
         'middle_click',
+        'hover',
         'type',
         'key',
         'scroll',
+        'scroll_to',
         'wait',
         'left_click_drag',
+        'zoom',
         'screenshot',
       ]),
       coordinate: z.tuple([z.number(), z.number()]).optional(),
+      start_coordinate: z.tuple([z.number(), z.number()]).optional(),
       ref: z.string().optional(),
+      start_ref: z.string().optional(),
       text: z.string().optional(),
       scroll_direction: z.enum(['up', 'down', 'left', 'right']).optional(),
+      scroll_amount: z.number().optional(),
       duration: z.number().optional(),
+      format: z.enum(['png', 'jpeg']).optional(),
+      quality: z.number().int().min(0).max(100).optional(),
+      full_page: z.boolean().optional(),
+      clip: z
+        .tuple([z.number(), z.number(), z.number(), z.number()])
+        .optional(),
+      zoom_size: z.number().positive().optional(),
+      save_path: z.string().optional(),
       tabId,
     }),
   },
@@ -69,16 +95,32 @@ const definitions = {
   },
   read_console_messages: {
     description:
-      'Read console messages from a tab. Use pattern to filter with a regex-compatible string and avoid overwhelming output.',
+      'Read console messages from a tab. Use pattern (regex string), level or onlyErrors to filter, limit to cap results, verbose for stacks, and clear to reset the buffer.',
     inputSchema: z.object({
       pattern: z.string().optional(),
       onlyErrors: z.boolean().optional(),
+      level: z
+        .enum(['log', 'info', 'warn', 'warning', 'error', 'debug'])
+        .optional(),
+      limit: z.number().int().positive().optional(),
+      verbose: z.boolean().optional(),
+      clear: z.boolean().optional(),
       tabId,
     }),
   },
   read_network_requests: {
-    description: 'Read network requests observed on a tab, optionally filtered by URL pattern.',
-    inputSchema: z.object({ urlPattern: z.string().optional(), tabId }),
+    description:
+      'Read network requests observed on a tab. Filter by urlPattern, method, status, or resourceType; cap with limit; clear to reset the buffer. Sensitive headers are redacted.',
+    inputSchema: z.object({
+      urlPattern: z.string().optional(),
+      method: z.string().optional(),
+      status: z.union([z.number().int(), z.string()]).optional(),
+      resourceType: z.string().optional(),
+      type: z.string().optional(),
+      limit: z.number().int().positive().optional(),
+      clear: z.boolean().optional(),
+      tabId,
+    }),
   },
   resize_window: {
     description: 'Resize the browser window in which the tab lives.',
