@@ -32,7 +32,7 @@ export function resolveClaudeInChromeLaunches({
       },
       mcpServer: {
         command: execPath,
-        args: ['--claude-in-chrome-mcp'],
+        args: ['--openclaude-in-chrome-mcp'],
       },
     }
   }
@@ -46,7 +46,7 @@ export function resolveClaudeInChromeLaunches({
     },
     mcpServer: {
       command: execPath,
-      args: [entrypoint, '--claude-in-chrome-mcp'],
+      args: [entrypoint, '--openclaude-in-chrome-mcp'],
       requiredEntrypoint: entrypoint,
     },
   }

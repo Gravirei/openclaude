@@ -41,7 +41,7 @@ describe('resolveClaudeInChromeLaunches', () => {
     })
     expect(launches.mcpServer).toEqual({
       command: '/opt/OpenClaude/openclaude',
-      args: ['--claude-in-chrome-mcp'],
+      args: ['--openclaude-in-chrome-mcp'],
     })
   })
 
@@ -65,7 +65,7 @@ describe('resolveClaudeInChromeLaunches', () => {
     })
     expect(launches.mcpServer).toEqual({
       command: '/usr/bin/node',
-      args: [entrypoint, '--claude-in-chrome-mcp'],
+      args: [entrypoint, '--openclaude-in-chrome-mcp'],
       requiredEntrypoint: entrypoint,
     })
   })

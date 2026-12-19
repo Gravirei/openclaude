@@ -419,7 +419,7 @@ export function getInstalledChromeSetupProblems({
   const mcpTarget = checkLaunch(
     'Chrome MCP',
     launches.mcpServer,
-    '--claude-in-chrome-mcp',
+    '--openclaude-in-chrome-mcp',
   )
 
   if (
