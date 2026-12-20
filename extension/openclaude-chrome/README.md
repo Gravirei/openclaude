@@ -24,16 +24,82 @@ browser side of the independent implementation described in
 
 ## Permissions
 
-OpenClaude cannot read a page until you allow that origin in the extension's
-**Site permissions** options page. Tab listing and blank new tabs do not require
-a site permission. "Allow all sites" is available but not recommended.
+Site consent has two layers: **read** access (page text, snapshots, DOM,
+console/network reads, and tab metadata from `tabs_context_mcp`) and **action**
+access (click/type/scroll, forms, navigation, new tabs with URLs, uploads,
+JavaScript, GIF recording). Blank tabs (`about:blank`) do not require a site
+permission. `tabs_context_mcp` omits tabs whose origins are blocked or have not
+been granted read consent.
 
-Interactive actions (clicking, typing, scrolling, navigation, opening a URL in
-a new tab, and `javascript_tool`) require a second per-origin allowlist while
-OpenClaude is in the default **ask** mode: add the origin under **Interactive
-actions** in the options page. Switching OpenClaude to full access (for example
-by switching the CLI permission mode) sends `skip_all_permission_checks` and
-bypasses this check.
+In the default CLI **ask** mode, the extension asks the running OpenClaude
+session before the first read or action on an origin. The CLI shows a dialog
+with these choices:
+
+- Allow this action
+- Always allow actions on this site (session)
+- Always allow on this site (persistent; stored in the extension options)
+- Decline
+
+High-risk origins, sensitive fields, and plan-mode prompts are one-time only
+and are never saved. Session grants live in the service worker and clear when
+the MCP session disconnects or `/clear` runs.
+
+The extension's **Site permissions** options page remains the persistent
+allowlist and works even when no interactive CLI is attached (for example
+`--print` or headless runs, which auto-deny unknown prompts). "Allow all sites"
+applies to read access only and is not recommended.
+
+Permission modes map as follows:
+
+- default / accept edits: CLI tool approval plus extension site prompts (`ask`)
+- plan: only GIF recording, new tabs, and `tabs_context_mcp(createIfEmpty)`
+  prompt (`follow_a_plan`)
+- auto: CLI auto classifier approves calls, then the extension skips site
+  checks for that approved call (`skip_site_check`)
+- full access / bypass: `skip_all_permission_checks` skips extension site
+  prompts, but blocked origins, high-risk handling where applicable, and
+  sensitive-field guards still apply
+
+### Security policy
+
+Blocked and high-risk origins are configured in CLI settings or
+`~/.openclaude.json` (`chromeSecurity`, or `openClaudeInChrome.security` for
+settings/managed policy). Supported fields:
+
+```json
+{
+  "chromeSecurity": {
+    "blockedOrigins": ["https://bank.example.com", "*.internal.example"],
+    "highRiskOrigins": ["https://admin.example.com"],
+    "trustedHighRiskOrigins": ["*.trusted-partner.com"],
+    "highRiskHeuristics": true
+  }
+}
+```
+
+- `blockedOrigins` are hard-denied in every mode, including full access.
+- `highRiskOrigins` require a fresh one-time action confirmation every time in
+  ask mode; auto/full access skip site prompts as described above, and
+  high-risk grants are never persisted.
+- `trustedHighRiskOrigins` opt an origin out of built-in high-risk heuristics.
+- Built-in heuristics flag banking, trading, crypto, government, and email
+  account origins by host pattern. Set `highRiskHeuristics: false` to disable
+  them. High-risk actions are never persisted to the allowlist.
+
+User `settings.json`, flag settings, and managed policy settings are merged in
+that order (managed policy has the highest priority); project/local settings
+are ignored so an untrusted repository cannot weaken origin policy.
+`permissions.deny` rules for `mcp__openclaude-in-chrome__*` remain the CLI-side
+hard deny control. Project-scoped `env` cannot set `OPENCLAUDE_ENABLE_CFC` or
+`OPENCLAUDE_CHROME_PERMISSION_MODE`; only user settings, flag/policy settings,
+the CLI flag, or `/chrome` can enable the feature or change its permission
+mode.
+
+Safety parity is intentionally local and conservative: OpenClaude does not
+call an Anthropic-hosted safety classifier or remote blocklist. Sensitive
+fields (passwords, one-time codes, card numbers/CSC) always require explicit
+one-time confirmation and are refused outright in full access mode.
+
 
 ## Tools
 
@@ -115,5 +181,13 @@ native messaging bridge. OpenClaude enqueues it as a user prompt (see
 ## Security notes
 
 - Only the native host named `com.openclaude.browser_extension` can connect.
+- Runtime messages are accepted only from the same extension ID, and content
+  script messages only from the background service worker.
 - Page content is exposed to the agent for allowed origins only.
+- Permission requests sent to the CLI contain only request id, origin,
+  category, tool name, optional risk tag, and a short action summary — never
+  page content or full URLs. The same is true for analytics.
+- Blocked/high-risk origin policy is merged from CLI global config, settings,
+  and managed policy settings, then enforced in the extension before any
+  action.
 - No telemetry or page data is sent to Anthropic or any third party.

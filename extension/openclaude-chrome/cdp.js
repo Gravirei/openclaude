@@ -60,6 +60,15 @@ const CDP_PAGE_TOOLS = new Set([
   'form_input',
 ])
 
+const SENSITIVE_ELEMENT_FN = `function() {
+  const el = this;
+  if (!el || !el.tagName) return false;
+  const autocomplete = String(el.getAttribute('autocomplete') || '').toLowerCase();
+  const type = String(el.type || '').toLowerCase();
+  const hints = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder')].filter(Boolean).join(' ').toLowerCase();
+  return type === 'password' || /(one-time-code|cc-number|cc-csc|cc-exp|current-password|new-password)/.test(autocomplete) || /(otp|one-time|password|passcode|credit.?card|cvv|cvc)/.test(hints);
+}`
+
 const FORM_INPUT_FN = `function(value, mode, confirmed, fullAccess) {
   const el = this;
   if (!el || !el.tagName) throw new Error('Target is not an element');
@@ -1807,6 +1816,19 @@ export class CdpManager {
       const text = String(params.text ?? '')
       const target = await this.focusTarget(session, params)
       const inputSession = target?.cdpSession || session
+      const sensitive = await this.isActiveElementSensitive(inputSession)
+      if (sensitive) {
+        if (params.permissionMode === 'skip_all_permission_checks') {
+          throw new Error(
+            'Sensitive fields require explicit confirmation and cannot be filled in full access mode',
+          )
+        }
+        if (!params.__sensitiveApproved) {
+          throw new Error(
+            'Sensitive field requires explicit confirmation (set confirm_sensitive)',
+          )
+        }
+      }
       await inputSession.send('Input.insertText', { text })
       return `Typed ${text.length} characters`
     }
@@ -2094,7 +2116,9 @@ export class CdpManager {
           value: field.value,
           mode: field.mode || params.mode || 'replace',
           confirmSensitive: Boolean(
-            field.confirm_sensitive ?? params.confirm_sensitive,
+            params.__sensitiveApproved ||
+              field.confirm_sensitive ||
+              params.confirm_sensitive,
           ),
         })
       }
@@ -2103,7 +2127,9 @@ export class CdpManager {
         ref: params.ref,
         value: params.value,
         mode: params.mode || 'replace',
-        confirmSensitive: Boolean(params.confirm_sensitive),
+        confirmSensitive: Boolean(
+          params.__sensitiveApproved || params.confirm_sensitive,
+        ),
       })
     } else {
       throw new Error('form_input requires ref+value or fields')
@@ -2150,6 +2176,139 @@ export class CdpManager {
       }
     }
     return `Filled ${updates.length} field${updates.length === 1 ? '' : 's'}`
+  }
+
+  async isActiveElementSensitive(targetSession) {
+    const evaluate = async session => {
+      const result = await session.send('Runtime.evaluate', {
+        expression: `(${SENSITIVE_ELEMENT_FN}).call(document.activeElement)`,
+        returnByValue: true,
+      })
+      if (
+        result?.exceptionDetails ||
+        typeof result?.result?.value !== 'boolean'
+      ) {
+        throw new Error('sensitive element evaluation failed')
+      }
+      return result.result.value
+    }
+
+    let sensitive
+    try {
+      sensitive = await evaluate(targetSession)
+    } catch (error) {
+      throw new Error(
+        `Unable to verify focused field safety: ${String(error?.message || error)}`,
+      )
+    }
+    if (sensitive) return true
+
+    let activeTag
+    try {
+      const tagResult = await targetSession.send('Runtime.evaluate', {
+        expression: `String(document.activeElement?.tagName || '')`,
+        returnByValue: true,
+      })
+      if (typeof tagResult?.result?.value !== 'string') {
+        throw new Error('active element tag evaluation failed')
+      }
+      activeTag = tagResult.result.value.toUpperCase()
+    } catch {
+      throw new Error('Unable to verify focused field safety')
+    }
+    if (activeTag !== 'IFRAME') return false
+
+    const root = targetSession.isChild
+      ? targetSession.parentSession
+      : targetSession
+    await this.ensureChildSessions(root).catch(() => {})
+    const children = [...(root?.childSessions?.values?.() || [])]
+    if (children.length === 0) {
+      throw new Error('Unable to verify focused field safety inside iframe')
+    }
+    for (const child of children) {
+      try {
+        if (await evaluate(child)) return true
+      } catch {
+        throw new Error('Unable to verify focused field safety inside iframe')
+      }
+    }
+    return false
+  }
+
+  async isSensitiveTarget(tabId, params = {}) {
+    const session = await this.attach(tabId)
+    if (!session) return false
+    this.touch(session)
+    try {
+      const target = await this.resolveTarget(session, params)
+      const targetSession = target?.cdpSession || session
+      let objectId = null
+      if (target?.backendNodeId) {
+        const resolved = await targetSession.send('DOM.resolveNode', {
+          backendNodeId: target.backendNodeId,
+        })
+        objectId = resolved?.object?.objectId || null
+      } else {
+        const expression = target
+          ? `document.elementFromPoint(${target.x}, ${target.y})`
+          : 'document.activeElement'
+        const evaluated = await targetSession.send('Runtime.evaluate', {
+          expression,
+        })
+        objectId = evaluated?.result?.objectId || null
+      }
+      if (!objectId) return false
+      const result = await targetSession.send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: SENSITIVE_ELEMENT_FN,
+        returnByValue: true,
+      })
+      return Boolean(result?.result?.value)
+    } catch {
+      return false
+    }
+  }
+
+  async hasSensitiveFormTarget(tabId, params = {}) {
+    const updates = []
+    if (Array.isArray(params.fields) && params.fields.length > 0) {
+      for (const field of params.fields) {
+        if (!field || typeof field.ref !== 'string') continue
+        updates.push({ ref: field.ref })
+      }
+    } else if (typeof params.ref === 'string') {
+      updates.push({ ref: params.ref })
+    }
+    if (updates.length === 0) return false
+    const session = await this.attach(tabId)
+    if (!session) return false
+    this.touch(session)
+    for (const update of updates) {
+      try {
+        let entry = session.refs.get(String(update.ref))
+        if (!entry) {
+          await this.snapshot(session, {})
+          entry = session.refs.get(String(update.ref))
+        }
+        if (!entry?.backendNodeId) continue
+        const targetSession = this.getChildSession(session, entry.cdpSessionId)
+        const resolved = await targetSession.send('DOM.resolveNode', {
+          backendNodeId: entry.backendNodeId,
+        })
+        const objectId = resolved?.object?.objectId
+        if (!objectId) continue
+        const result = await targetSession.send('Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: SENSITIVE_ELEMENT_FN,
+          returnByValue: true,
+        })
+        if (result?.result?.value) return true
+      } catch {
+        // Let the actual form_input call report element errors.
+      }
+    }
+    return false
   }
 
   async uploadFiles(tabId, params = {}, files = []) {

@@ -117,6 +117,14 @@
     const target = resolveTarget(params)
     if (action === 'type') {
       const text = String(params.text ?? '')
+      if (isSensitiveElement(target)) {
+        if (params.permissionMode === 'skip_all_permission_checks') {
+          throw new Error('Sensitive fields require explicit confirmation and cannot be filled in full access mode')
+        }
+        if (!params.__sensitiveApproved) {
+          throw new Error('Sensitive field requires explicit confirmation (set confirm_sensitive)')
+        }
+      }
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
         target.focus()
         target.value = text
@@ -168,6 +176,18 @@
     return `${action} on ${target.tagName.toLowerCase()}`
   }
 
+  function isSensitiveElement(el) {
+    if (!el || !el.tagName) return false
+    const autocomplete = String(el.getAttribute('autocomplete') || '').toLowerCase()
+    const type = String(el.type || '').toLowerCase()
+    const hints = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder')].filter(Boolean).join(' ').toLowerCase()
+    return (
+      type === 'password' ||
+      /(one-time-code|cc-number|cc-csc|cc-exp|current-password|new-password)/.test(autocomplete) ||
+      /(otp|one-time|password|passcode|credit.?card|cvv|cvc)/.test(hints)
+    )
+  }
+
   async function formInput(params) {
     const updates = []
     if (Array.isArray(params.fields) && params.fields.length > 0) {
@@ -179,7 +199,11 @@
           ref: field.ref,
           value: field.value,
           mode: field.mode || params.mode || 'replace',
-          confirmed: Boolean(field.confirm_sensitive ?? params.confirm_sensitive),
+          confirmed: Boolean(
+            params.__sensitiveApproved ||
+              field.confirm_sensitive ||
+              params.confirm_sensitive,
+          ),
         })
       }
     } else if (typeof params.ref === 'string' && params.value !== undefined) {
@@ -187,7 +211,9 @@
         ref: params.ref,
         value: params.value,
         mode: params.mode || 'replace',
-        confirmed: Boolean(params.confirm_sensitive),
+        confirmed: Boolean(
+          params.__sensitiveApproved || params.confirm_sensitive,
+        ),
       })
     } else {
       throw new Error('form_input requires ref+value or fields')
@@ -201,10 +227,7 @@
       if (el.type !== 'hidden' && (style.display === 'none' || style.visibility === 'hidden' || (rect.width === 0 && rect.height === 0))) {
         throw new Error('Element is not visible')
       }
-      const autocomplete = String(el.getAttribute('autocomplete') || '').toLowerCase()
-      const type = String(el.type || '').toLowerCase()
-      const hints = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder')].filter(Boolean).join(' ').toLowerCase()
-      const sensitive = type === 'password' || /(one-time-code|cc-number|cc-csc|cc-exp|current-password|new-password)/.test(autocomplete) || /(otp|one-time|password|passcode|credit.?card|cvv|cvc)/.test(hints)
+      const sensitive = isSensitiveElement(el)
       if (sensitive) {
         if (fullAccess) throw new Error('Sensitive fields require explicit confirmation and cannot be filled in full access mode')
         if (!update.confirmed) throw new Error('Sensitive field requires explicit confirmation')
@@ -219,6 +242,7 @@
         else el[prop] = next
       }
       if (el instanceof HTMLInputElement) {
+        const type = String(el.type || '').toLowerCase()
         if (type === 'file') throw new Error('Use file_upload for file inputs')
         if (type === 'checkbox' || type === 'radio') {
           let next = update.value
@@ -335,7 +359,8 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (sender?.id !== chrome.runtime.id) return false
     if (message?.type !== 'openclaude_tool') return false
     handle(message.method, message.params || {})
       .then(result => sendResponse({ ok: true, result }))

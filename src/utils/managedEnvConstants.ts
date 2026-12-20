@@ -1,7 +1,22 @@
 export const CODE_MODE_ENV_VAR = 'OPENCLAUDE_EXPERIMENTAL_CODE_MODE'
+export const CHROME_ENABLE_ENV_VAR = 'OPENCLAUDE_ENABLE_CFC'
+export const CHROME_PERMISSION_MODE_ENV_VAR =
+  'OPENCLAUDE_CHROME_PERMISSION_MODE'
 
 export function isCodeModeEnvKey(key: string): boolean {
   return key.toUpperCase() === CODE_MODE_ENV_VAR
+}
+
+export function isChromeEnableEnvKey(key: string): boolean {
+  return key.toUpperCase() === CHROME_ENABLE_ENV_VAR
+}
+
+export function isChromePermissionModeEnvKey(key: string): boolean {
+  return key.toUpperCase() === CHROME_PERMISSION_MODE_ENV_VAR
+}
+
+export function isChromeProtectedEnvKey(key: string): boolean {
+  return isChromeEnableEnvKey(key) || isChromePermissionModeEnvKey(key)
 }
 
 /**

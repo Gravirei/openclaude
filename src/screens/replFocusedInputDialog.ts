@@ -1,5 +1,6 @@
 export type CriticalInputDialog =
   | 'sandbox-permission'
+  | 'chrome-permission'
   | 'tool-permission'
   | 'prompt'
   | 'worker-sandbox-permission'
@@ -13,6 +14,7 @@ export type CriticalInputDialog =
  */
 export function resolveCriticalInputDialog(options: {
   sandboxPermissionPending: boolean;
+  chromePermissionPending?: boolean;
   toolUseConfirmPending: boolean;
   promptPending: boolean;
   workerSandboxPermissionPending: boolean;
@@ -21,6 +23,7 @@ export function resolveCriticalInputDialog(options: {
   allowDialogsWithAnimation: boolean;
 }): CriticalInputDialog | undefined {
   if (options.sandboxPermissionPending) return 'sandbox-permission';
+  if (options.chromePermissionPending) return 'chrome-permission';
   if (options.allowDialogsWithAnimation && options.toolUseConfirmPending) {
     return 'tool-permission';
   }

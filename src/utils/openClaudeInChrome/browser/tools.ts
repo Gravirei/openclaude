@@ -132,7 +132,7 @@ const definitions = {
   },
   form_input: {
     description:
-      'Set form field values by ref (text, textarea, select including multiple values, checkbox/radio boolean, contenteditable, date/number). Never logs values. Sensitive fields (password/OTP/credit-card) require confirm_sensitive and are refused in full access mode.',
+      'Set form field values by ref (text, textarea, select including multiple values, checkbox/radio boolean, contenteditable, date/number). Never logs values. Sensitive fields (password/OTP/credit-card) require extension-driven one-time confirmation and are refused in full access mode.',
     inputSchema: z.object({
       tabId,
       ref: z.string().optional(),

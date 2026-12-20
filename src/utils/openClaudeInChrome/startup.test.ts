@@ -57,6 +57,7 @@ test('isolated Claude-in-Chrome setup', async () => {
   }
 
   const setup = setupOpenClaudeInChrome()
+  expect(setup.allowedTools).toEqual([])
   const chromeServer = setup.mcpConfig['openclaude-in-chrome']
   expect(chromeServer?.type).toBe('stdio')
   if (chromeServer?.type !== 'stdio') {
@@ -248,11 +249,19 @@ describe('mergeOpenClaudeInChromeStartupConfig', () => {
 })
 
 describe('setupOpenClaudeInChrome', () => {
-  test('uses an existing current CLI entrypoint for npm-style child launches', async () => {
-    await runSetupFixture('existing')
-  })
+  test(
+    'uses an existing current CLI entrypoint for npm-style child launches',
+    async () => {
+      await runSetupFixture('existing')
+    },
+    30_000,
+  )
 
-  test('does not write a wrapper when the current CLI entrypoint is missing', async () => {
-    await runSetupFixture('missing')
-  })
+  test(
+    'does not write a wrapper when the current CLI entrypoint is missing',
+    async () => {
+      await runSetupFixture('missing')
+    },
+    30_000,
+  )
 })

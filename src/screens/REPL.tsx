@@ -253,6 +253,8 @@ import { useAwaySummary } from 'src/hooks/useAwaySummary.js';
 import { useChromeExtensionNotification } from 'src/hooks/useChromeExtensionNotification.js';
 import { useOfficialMarketplaceNotification } from 'src/hooks/useOfficialMarketplaceNotification.js';
 import { usePromptsFromOpenClaudeInChrome } from 'src/hooks/usePromptsFromOpenClaudeInChrome.js';
+import { useChromeSitePermissionRequests } from 'src/hooks/useChromeSitePermissionRequests.js';
+import { ChromeSitePermissionDialog } from '../components/permissions/ChromeSitePermissionDialog.js';
 import { getTipToShowOnSpinner, recordShownTip } from 'src/services/tips/tipScheduler.js';
 import type { Theme } from 'src/utils/theme.js';
 import { resolveCriticalInputDialog } from './replFocusedInputDialog.js';
@@ -955,6 +957,7 @@ export function REPL({
   // Allow OpenClaude in Chrome MCP to send prompts through MCP notifications
   // and sync permission mode changes to the Chrome extension
   usePromptsFromOpenClaudeInChrome(isRemoteSession ? EMPTY_MCP_CLIENTS : mcpClients, toolPermissionContext.mode);
+  const chromeSitePermissions = useChromeSitePermissionRequests();
 
   // Initialize swarm features: teammate hooks and context
   // Handles both fresh spawns and resumed teammate sessions
@@ -1984,7 +1987,7 @@ export function REPL({
 
   // Check if any permission or ask question prompt is currently visible
   // This is used to prevent the survey from opening while prompts are active
-  const hasActivePrompt = activeToolUseConfirmQueue.length > 0 || promptQueue.length > 0 || sandboxPermissionRequestQueue.length > 0 || elicitation.queue.length > 0 || workerSandboxPermissions.queue.length > 0;
+  const hasActivePrompt = activeToolUseConfirmQueue.length > 0 || promptQueue.length > 0 || sandboxPermissionRequestQueue.length > 0 || elicitation.queue.length > 0 || workerSandboxPermissions.queue.length > 0 || chromeSitePermissions.pending !== null;
   const feedbackSurveyOriginal = useFeedbackSurvey(messages, isLoading, submitCount, 'session', hasActivePrompt);
   const showIssueFlagBanner = useIssueFlagBanner(messages, submitCount);
 
@@ -2430,7 +2433,7 @@ export function REPL({
   // Permission and interactive dialogs can show even when toolJSX is set,
   // as long as shouldContinueAnimation is true. This prevents deadlocks when
   // agents set background hints while waiting for user interaction.
-  function getFocusedInputDialog(): 'message-selector' | 'sandbox-permission' | 'tool-permission' | 'prompt' | 'worker-sandbox-permission' | 'elicitation' | 'cost' | 'idle-return' | 'init-onboarding' | 'ide-onboarding' | 'effort-callout' | 'remote-callout' | 'lsp-recommendation' | 'plugin-hint' | 'desktop-upsell' | 'ultraplan-choice' | 'ultraplan-launch' | 'resume-compact' | undefined {
+  function getFocusedInputDialog(): 'message-selector' | 'sandbox-permission' | 'chrome-permission' | 'tool-permission' | 'prompt' | 'worker-sandbox-permission' | 'elicitation' | 'cost' | 'idle-return' | 'init-onboarding' | 'ide-onboarding' | 'effort-callout' | 'remote-callout' | 'lsp-recommendation' | 'plugin-hint' | 'desktop-upsell' | 'ultraplan-choice' | 'ultraplan-launch' | 'resume-compact' | undefined {
     // Exit states always take precedence
     if (isExiting || exitFlow) return undefined;
 
@@ -2443,6 +2446,7 @@ export function REPL({
     const allowDialogsWithAnimation = !toolJSX || !!toolJSX.shouldContinueAnimation;
     const criticalDialog = resolveCriticalInputDialog({
       sandboxPermissionPending: !!sandboxPermissionRequestQueue[0],
+      chromePermissionPending: chromeSitePermissions.pending !== null,
       toolUseConfirmPending: !!activeToolUseConfirmQueue[0],
       promptPending: !!promptQueue[0],
       workerSandboxPermissionPending: !!workerSandboxPermissions.queue[0],
@@ -5405,6 +5409,7 @@ export function REPL({
           {!showSpinner && !toolJSX?.isLocalJSXCommand && showExpandedTodos && tasksV2 && tasksV2.length > 0 && <Box width="100%" flexDirection="column">
             <TaskListV2 tasks={tasksV2} isStandalone={true} />
           </Box>}
+          {focusedInputDialog === 'chrome-permission' && chromeSitePermissions.pending && <ChromeSitePermissionDialog key={`${chromeSitePermissions.pending.requestId}:${chromeSitePermissions.pending.origin}:${chromeSitePermissions.pending.category}`} request={chromeSitePermissions.pending} onResponse={chromeSitePermissions.respond} />}
           {focusedInputDialog === 'sandbox-permission' && <SandboxPermissionRequest key={sandboxPermissionRequestQueue[0]!.hostPattern.host} hostPattern={sandboxPermissionRequestQueue[0]!.hostPattern} onUserResponse={(response: {
             allow: boolean;
             persistToSettings: boolean;

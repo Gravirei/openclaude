@@ -137,6 +137,37 @@ export const EnvironmentVariablesSchema = lazySchema(() =>
   z.record(z.string(), z.coerce.string()),
 )
 
+export const ChromeSecuritySchema = lazySchema(() =>
+  z
+    .object({
+      blockedOrigins: z
+        .array(z.string())
+        .optional()
+        .describe(
+          'Origins always denied by OpenClaude in Chrome, even in full access mode. Supports exact origins and wildcard hosts such as *.example.com.',
+        ),
+      highRiskOrigins: z
+        .array(z.string())
+        .optional()
+        .describe(
+          'Origins that always require explicit one-time action confirmation in OpenClaude in Chrome.',
+        ),
+      trustedHighRiskOrigins: z
+        .array(z.string())
+        .optional()
+        .describe(
+          'Origins that opt out of the built-in high-risk host heuristics for OpenClaude in Chrome.',
+        ),
+      highRiskHeuristics: z
+        .boolean()
+        .optional()
+        .describe(
+          'Set false to disable built-in high-risk host heuristics (banking, trading, crypto, government, email) for OpenClaude in Chrome.',
+        ),
+    })
+    .describe('OpenClaude in Chrome origin security policy'),
+)
+
 /**
  * Schema for permissions section
  */
@@ -519,6 +550,17 @@ export const SettingsSchema = lazySchema(() =>
       permissions: PermissionsSchema()
         .optional()
         .describe('Tool usage permissions configuration'),
+      chromeSecurity: ChromeSecuritySchema()
+        .optional()
+        .describe('OpenClaude in Chrome origin security policy'),
+      openClaudeInChrome: z
+        .object({
+          security: ChromeSecuritySchema().optional(),
+        })
+        .optional()
+        .describe(
+          'OpenClaude in Chrome policy settings (managed settings or user overrides)',
+        ),
       model: z
         .string()
         .optional()

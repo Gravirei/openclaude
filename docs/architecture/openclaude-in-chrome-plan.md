@@ -1,6 +1,8 @@
 # Plan: Independent "OpenClaude in Chrome" (option 2)
 
-Status: **planning only — no implementation in this branch**.
+Status: **implemented through M0–M3 on this branch** (see
+`docs/architecture/openclaude-in-chrome-full-integration-plan.md` for the
+milestone breakdown; M4–M5 pending).
 
 Branch: `feat/openclaude-in-chrome`, based on `upstream/main` at `d70d40a1` (canonical
 latest main; the fork's `main` is stale/divergent and was not used as the base).
@@ -52,9 +54,12 @@ Our MCP server (stdio subprocess or in-process linked transport)
 REPL + openclaude-in-chrome skill + custom tool rendering
 ```
 
-Permissions are enforced twice: in the extension service worker (site allowlist, per-tool
-consent) and in the CLI (`ask` / `skip_all_permission_checks` / `follow_a_plan`, forwarded
-with the existing `set_permission_mode` RPC).
+Permissions are enforced twice: in the extension service worker (site consent,
+session/persistent grants, policy engine, sensitive-field guards) and in the
+CLI (tool approval rules plus `ask` / `follow_a_plan` / `skip_site_check` /
+`skip_all_permission_checks`, synced with `set_permission_mode` and extended
+with an interactive CLI permission dialog for extension `permission_request`
+round-trips).
 
 ## 4. Tool set
 
@@ -147,11 +152,43 @@ support matrix (start with Chrome; add Brave/Edge/Chromium/Vivaldi/Opera only as
 
 - Native messaging `allowed_origins` locked to our extension IDs; keep the existing 0700
   socket directory and 0600 socket permissions.
-- Content script messages accepted only from our extension's origins; no arbitrary web page
-  can invoke tools.
-- Site allowlist enforced in the service worker; destructive actions honour permission mode.
+- Content script messages accepted only from our extension's origins; background service
+  worker validates `sender.id === chrome.runtime.id`; no arbitrary web page can invoke
+  tools.
+- Two-layer site consent (read and action) enforced in the service worker. In default ask
+  mode unknown origins prompt the CLI with allow-once, allow-site-session,
+  allow-site-persistent, deny, and deny-site-session decisions. Session grants clear on
+  `/clear` or MCP disconnect; persistent grants live in extension options. Tab metadata
+  from `tabs_context_mcp` also requires read consent; blocked/unapproved tabs are omitted
+  (blank `about:blank` tabs are exempt). Permission requests are routed by the native host
+  only to the MCP client whose tool request triggered them.
+- Permission modes: browser tools are not implicitly allowed at the CLI level (`setup.ts`
+  and the bundled skill declare no `allowedTools`; explicit `permissions.allow
+  mcp__openclaude-in-chrome__*` shortcuts still work). Plan prompts only for GIF recording,
+  new tabs, and `tabs_context_mcp(createIfEmpty)`; auto skips site prompts after the CLI
+  classifier approves the call; full access skips site prompts but never blocked origins
+  or sensitive-field guards. Print/non-interactive sessions auto-deny prompts without a
+  registered handler.
+- Local policy engine (`src/utils/openClaudeInChrome/policy.ts`, mirrored in
+  `extension/openclaude-chrome/policy.js`): origin normalization, wildcard/domain
+  patterns, hard-blocked origins, configured high-risk origins, trusted overrides, and
+  built-in banking/trading/crypto/government/email host heuristics. Configure via
+  `~/.openclaude.json` `chromeSecurity` or trusted settings
+  `chromeSecurity`/`openClaudeInChrome.security` (user, flag, managed policy; project and
+  local settings are ignored so a repository cannot weaken policy). `permissions.deny`
+  rules remain the CLI-side hard deny control.
+- Sensitive fields (password, one-time code, card number/CSC) require one-time
+  confirmation in `form_input`/`computer type`, are never persisted, and are refused in
+  full access mode. The CDP typing path checks the focused element directly and fails
+  closed if the safety probe cannot complete. Credential-like file uploads remain blocked.
+- Project/local `settings.json` `env` cannot enable Chrome or raise its permission mode
+  (`OPENCLAUDE_ENABLE_CFC`, `OPENCLAUDE_CHROME_PERMISSION_MODE`); only user settings,
+  flag/policy settings, the CLI flag, or `/chrome` can.
+- Safety parity is local and conservative: there is no Anthropic-hosted safety
+  classifier or remote blocklist.
 - Keep the analytics allowlist (`bridge_status`, `error_type`, `tool_name`);
-  never forward page content, URLs, or error messages.
+  never forward page content, URLs, or error messages. Permission requests contain only
+  request id, origin, category, tool name, optional risk tag, and action summary.
 - No Anthropic bridge/OAuth tokens and no third-party telemetry.
 - Document clearly that browser content is exposed to the agent.
 

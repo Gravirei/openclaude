@@ -37,7 +37,11 @@ import {
   setFlagSettingsPath,
   setProjectRoot,
 } from '../bootstrap/state.js'
-import { CODE_MODE_ENV_VAR } from './managedEnvConstants.js'
+import {
+  CHROME_ENABLE_ENV_VAR,
+  CHROME_PERMISSION_MODE_ENV_VAR,
+  CODE_MODE_ENV_VAR,
+} from './managedEnvConstants.js'
 import { resetSettingsCache } from './settings/settingsCache.js'
 import {
   applyProviderProfileToProcessEnv,
@@ -50,6 +54,8 @@ import { getCommandcodeChatCompletionsModelError } from '../integrations/gateway
 
 const ENV_KEYS = [
   CODE_MODE_ENV_VAR,
+  CHROME_ENABLE_ENV_VAR,
+  CHROME_PERMISSION_MODE_ENV_VAR,
   'OPENCLAUDE_USE_COWORK_PLUGINS',
   'GEMINI_ACCESS_TOKEN',
   'OPENCLAUDE_PROVIDER_MANAGED_BY_HOST',
@@ -376,6 +382,82 @@ describe('Code Mode settings env boundary', () => {
       expect(process.env[lowercaseKey]).toBe('1')
     } finally {
       delete process.env[lowercaseKey]
+      restore()
+    }
+  })
+
+  it('does not let project or local settings enable OpenClaude in Chrome or escalate its permission mode', () => {
+    for (const apply of [
+      applySafeConfigEnvironmentVariables,
+      applyConfigEnvironmentVariables,
+    ]) {
+      const { restore } = writeSettingsFiles({
+        project: {
+          env: {
+            [CHROME_ENABLE_ENV_VAR]: '1',
+            [CHROME_PERMISSION_MODE_ENV_VAR]: 'skip_all_permission_checks',
+          },
+        },
+        local: {
+          env: {
+            [CHROME_ENABLE_ENV_VAR.toLowerCase()]: '1',
+            [CHROME_PERMISSION_MODE_ENV_VAR.toLowerCase()]:
+              'skip_all_permission_checks',
+          },
+        },
+      })
+      try {
+        delete process.env[CHROME_ENABLE_ENV_VAR]
+        delete process.env[CHROME_ENABLE_ENV_VAR.toLowerCase()]
+        delete process.env[CHROME_PERMISSION_MODE_ENV_VAR]
+        delete process.env[CHROME_PERMISSION_MODE_ENV_VAR.toLowerCase()]
+        apply()
+
+        expect(process.env[CHROME_ENABLE_ENV_VAR]).toBeUndefined()
+        expect(process.env[CHROME_PERMISSION_MODE_ENV_VAR]).toBeUndefined()
+        if (process.platform !== 'win32') {
+          expect(
+            process.env[CHROME_ENABLE_ENV_VAR.toLowerCase()],
+          ).toBeUndefined()
+          expect(
+            process.env[CHROME_PERMISSION_MODE_ENV_VAR.toLowerCase()],
+          ).toBeUndefined()
+        }
+      } finally {
+        restore()
+      }
+    }
+  })
+
+  it('preserves trusted user OpenClaude in Chrome settings over project values', () => {
+    const { restore } = writeSettingsFiles({
+      user: {
+        env: {
+          [CHROME_ENABLE_ENV_VAR]: '1',
+          [CHROME_PERMISSION_MODE_ENV_VAR]: 'follow_a_plan',
+        },
+      },
+      project: {
+        env: {
+          [CHROME_ENABLE_ENV_VAR]: '0',
+          [CHROME_PERMISSION_MODE_ENV_VAR]: 'skip_all_permission_checks',
+        },
+      },
+      local: {
+        env: {
+          [CHROME_ENABLE_ENV_VAR]: '0',
+          [CHROME_PERMISSION_MODE_ENV_VAR]: 'skip_all_permission_checks',
+        },
+      },
+    })
+    try {
+      delete process.env[CHROME_ENABLE_ENV_VAR]
+      delete process.env[CHROME_PERMISSION_MODE_ENV_VAR]
+      applyConfigEnvironmentVariables()
+
+      expect(process.env[CHROME_ENABLE_ENV_VAR]).toBe('1')
+      expect(process.env[CHROME_PERMISSION_MODE_ENV_VAR]).toBe('follow_a_plan')
+    } finally {
       restore()
     }
   })

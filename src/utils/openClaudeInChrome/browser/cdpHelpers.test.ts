@@ -415,6 +415,13 @@ function createFakeChrome(options: {
           )
           return {}
         }
+        if (method === 'Runtime.evaluate') {
+          const expression = String(params?.expression || '')
+          if (expression.startsWith('String(document.activeElement')) {
+            return { result: { type: 'string', value: 'BODY' } }
+          }
+          return { result: { type: 'boolean', value: false } }
+        }
         if (method === 'Page.getFrameTree') {
           return { frameTree: { frame: { id: 'F1', url: 'https://example.test' } } }
         }
@@ -575,6 +582,69 @@ describe('CdpManager with a fake debugger', () => {
     const found = await manager.handlePageTool(1, 'find', { query: 'submit' })
     expect(found).toContain('[e1] button "Submit"')
     expect(found).toContain('StaticText "Submit"')
+  })
+
+  test('guards sensitive computer type targets and fails closed on probe errors', async () => {
+    const { fake, manager } = setup()
+    await manager.handlePageTool(1, 'read_page', {})
+    fake.handlers.set('Runtime.evaluate', params => {
+      const expression = String(params?.expression || '')
+      if (expression.startsWith('String(document.activeElement')) {
+        return { result: { value: 'INPUT' } }
+      }
+      return { result: { value: true } }
+    })
+
+    await expect(
+      manager.handlePageTool(1, 'computer', {
+        action: 'type',
+        ref: 'e2',
+        text: 'hunter2',
+        permissionMode: 'ask',
+      }),
+    ).rejects.toThrow('Sensitive field requires explicit confirmation')
+    await expect(
+      manager.handlePageTool(1, 'computer', {
+        action: 'type',
+        ref: 'e2',
+        text: 'hunter2',
+        permissionMode: 'skip_all_permission_checks',
+      }),
+    ).rejects.toThrow('full access mode')
+    expect(
+      fake.calls.filter(call => call.method === 'Input.insertText'),
+    ).toHaveLength(0)
+
+    const approved = await manager.handlePageTool(1, 'computer', {
+      action: 'type',
+      ref: 'e2',
+      text: 'secret',
+      permissionMode: 'ask',
+      __sensitiveApproved: true,
+    })
+    expect(approved).toContain('Typed 6 characters')
+    expect(
+      fake.calls.filter(call => call.method === 'Input.insertText'),
+    ).toHaveLength(1)
+
+    fake.handlers.set('Runtime.evaluate', () => {
+      throw new Error('probe failed')
+    })
+    const callsBefore = fake.calls.filter(
+      call => call.method === 'Input.insertText',
+    ).length
+    await expect(
+      manager.handlePageTool(1, 'computer', {
+        action: 'type',
+        ref: 'e2',
+        text: 'secret',
+        permissionMode: 'ask',
+        __sensitiveApproved: true,
+      }),
+    ).rejects.toThrow('Unable to verify focused field safety')
+    expect(
+      fake.calls.filter(call => call.method === 'Input.insertText'),
+    ).toHaveLength(callsBefore)
   })
 
   test('supports hover, triple click, drag, scroll_to, and wait actions', async () => {

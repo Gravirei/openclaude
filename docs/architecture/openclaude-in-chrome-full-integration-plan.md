@@ -4,6 +4,10 @@ Status: implementation plan. Scope is parity steps 1–4 and 6 from the gap revi
 The extension side-panel / Cowork / Claude Desktop feature set (step 5) is
 explicitly out of scope.
 
+Milestone status: M0 (protocol/registry/chunking), M1 (CDP interaction and page
+understanding), and M2 (missing tools and session lifecycle) are committed;
+M3 (permissions and safety) is implemented on this branch; M4–M5 are pending.
+
 Branch: `feat/openclaude-in-chrome`.
 
 ## 1. Scope

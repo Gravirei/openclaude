@@ -49,6 +49,9 @@ function makeStorage(store: Record<string, unknown>) {
   }
 }
 
+let permissionDecisionFor: (message: NativeMessage) => string | null = () =>
+  'deny'
+
 const port = {
   onMessage: {
     addListener: (listener: (message: NativeMessage) => void) => {
@@ -67,6 +70,18 @@ const port = {
       const resolve = uploadResults.get(message.uploadId)
       uploadResults.delete(message.uploadId)
       resolve?.(message)
+    }
+    if (message.type === 'permission_request') {
+      const decision = permissionDecisionFor(message)
+      if (decision) {
+        queueMicrotask(() => {
+          emit({
+            type: 'permission_response',
+            requestId: message.requestId,
+            decision,
+          })
+        })
+      }
     }
   },
 }
@@ -96,6 +111,7 @@ const fakeChrome = {
     session: makeStorage(sessionStore),
   },
   runtime: {
+    id: 'test-extension-id',
     connectNative: () => port,
     getManifest: () => ({ version: '0.2.0' }),
     lastError: undefined as { message?: string } | undefined,
@@ -147,9 +163,27 @@ const fakeChrome = {
       }
       return { ...tab }
     },
-    goBack: async () => {},
-    goForward: async () => {},
-    reload: async () => {},
+    goBack: async (tabId: number) => {
+      for (const listener of listeners.updated) {
+        ;(listener as (id: number, change: { status: string }) => void)(tabId, {
+          status: 'complete',
+        })
+      }
+    },
+    goForward: async (tabId: number) => {
+      for (const listener of listeners.updated) {
+        ;(listener as (id: number, change: { status: string }) => void)(tabId, {
+          status: 'complete',
+        })
+      }
+    },
+    reload: async (tabId: number) => {
+      for (const listener of listeners.updated) {
+        ;(listener as (id: number, change: { status: string }) => void)(tabId, {
+          status: 'complete',
+        })
+      }
+    },
     group: async (options: { tabIds: number[]; groupId?: number }) => {
       const groupId = options.groupId ?? nextGroupId++
       if (!groups.has(groupId)) groups.set(groupId, { id: groupId, title: '', color: '' })
@@ -286,7 +320,9 @@ describe('extension background M2 integration', () => {
     expect(createdTab?.groupId).toBeDefined()
     expect(groups.get(createdTab!.groupId!)?.title).toBe('OpenClaude')
 
-    const context = await callTool('tabs_context_mcp', {})
+    const context = await callTool('tabs_context_mcp', {
+      permissionMode: 'skip_all_permission_checks',
+    })
     const parsed = JSON.parse(responseText(context)) as {
       tabs: Array<Record<string, unknown>>
       sessionGroup: Record<string, unknown> | null
@@ -316,14 +352,17 @@ describe('extension background M2 integration', () => {
     const userTab = await fakeChrome.tabs.create({ url: 'https://user.test/' })
     const denied = await callTool('tabs_close_mcp', { tabId: userTab.id })
     expect(denied.isError).toBe(true)
-    expect(responseText(denied)).toContain('blocked')
+    expect(responseText(denied)).toContain('not allowed')
     localStore.allowedActionOrigins = ['https://user.test']
     const allowed = await callTool('tabs_close_mcp', { tabId: userTab.id })
     expect(allowed.isError).toBeUndefined()
     localStore.allowedActionOrigins = []
 
     // createIfEmpty creates and groups a session tab.
-    const empty = await callTool('tabs_context_mcp', { createIfEmpty: true })
+    const empty = await callTool('tabs_context_mcp', {
+      createIfEmpty: true,
+      permissionMode: 'skip_all_permission_checks',
+    })
     const emptyParsed = JSON.parse(responseText(empty)) as {
       tabs: Array<Record<string, unknown>>
     }
@@ -672,5 +711,473 @@ describe('extension background M2 integration', () => {
       emit({ type: 'session_reset' })
       await flush()
     }
+  })
+
+  test('asks for read/action consent and applies one-time, session, persistent, and deny decisions', async () => {
+    localStore.allowedOrigins = []
+    localStore.allowedActionOrigins = []
+    localStore.allowAll = false
+    posted.length = 0
+    emit({ type: 'session_reset' })
+    await flush()
+    await flush()
+    tabs.set(801, {
+      id: 801,
+      title: 'Ask',
+      url: 'https://ask.test/page',
+      active: true,
+      windowId: 1,
+    })
+    const permissionRequests = () =>
+      posted.filter(message => message.type === 'permission_request')
+
+    permissionDecisionFor = () => 'allow_once'
+    let result = await callTool('read_page', { tabId: 801 })
+    expect(result.isError).toBeUndefined()
+    expect(permissionRequests()).toHaveLength(1)
+    expect(permissionRequests()[0]).toMatchObject({
+      origin: 'https://ask.test',
+      category: 'read',
+      toolName: 'read_page',
+    })
+    expect(localStore.allowedOrigins).toEqual([])
+
+    result = await callTool('read_page', { tabId: 801 })
+    expect(result.isError).toBeUndefined()
+    expect(permissionRequests()).toHaveLength(2)
+
+    permissionDecisionFor = () => 'deny'
+    result = await callTool('read_page', { tabId: 801 })
+    expect(result.isError).toBe(true)
+    expect(responseText(result)).toContain('not allowed')
+
+    permissionDecisionFor = () => 'allow_site_session'
+    result = await callTool('read_page', { tabId: 801 })
+    expect(result.isError).toBeUndefined()
+    const sessionPromptCount = permissionRequests().length
+    permissionDecisionFor = () => 'deny'
+    result = await callTool('read_page', { tabId: 801 })
+    expect(result.isError).toBeUndefined()
+    expect(permissionRequests()).toHaveLength(sessionPromptCount)
+
+    emit({ type: 'mcp_disconnected' })
+    await flush()
+    await flush()
+    permissionDecisionFor = () => 'allow_once'
+    result = await callTool('read_page', { tabId: 801 })
+    expect(result.isError).toBeUndefined()
+    expect(permissionRequests()).toHaveLength(sessionPromptCount + 1)
+
+    permissionDecisionFor = () => 'allow_site_persistent'
+    const beforeAction = permissionRequests().length
+    result = await callTool('navigate', { tabId: 801, action: 'reload' })
+    expect(result.isError).toBeUndefined()
+    expect(permissionRequests()).toHaveLength(beforeAction + 1)
+    expect(permissionRequests()[beforeAction]).toMatchObject({
+      origin: 'https://ask.test',
+      category: 'action',
+      toolName: 'navigate',
+    })
+    expect(localStore.allowedActionOrigins).toContain('https://ask.test')
+
+    permissionDecisionFor = () => 'deny'
+    result = await callTool('navigate', { tabId: 801, action: 'reload' })
+    expect(result.isError).toBeUndefined()
+    expect(permissionRequests()).toHaveLength(beforeAction + 1)
+
+    tabs.set(802, {
+      id: 802,
+      title: 'Deny',
+      url: 'https://deny.test/',
+      active: false,
+      windowId: 1,
+    })
+    permissionDecisionFor = () => 'deny_site_session'
+    result = await callTool('read_page', { tabId: 802 })
+    expect(result.isError).toBe(true)
+    const denyCount = permissionRequests().length
+    permissionDecisionFor = () => 'allow_once'
+    result = await callTool('read_page', { tabId: 802 })
+    expect(result.isError).toBe(true)
+    expect(responseText(result)).toContain('denied for this session')
+    expect(permissionRequests()).toHaveLength(denyCount)
+    permissionDecisionFor = () => 'deny'
+  })
+
+  test('enforces policy blocks, high-risk confirmation, plan mode, and skip modes', async () => {
+    localStore.allowedOrigins = []
+    localStore.allowedActionOrigins = []
+    localStore.allowAll = false
+    permissionDecisionFor = () => 'allow_once'
+    posted.length = 0
+    emit({ type: 'session_reset' })
+    await flush()
+    await flush()
+
+    tabs.set(811, {
+      id: 811,
+      title: 'Blocked',
+      url: 'https://blocked.test/',
+      active: false,
+      windowId: 1,
+    })
+    let result = await callTool('read_page', {
+      tabId: 811,
+      permissionMode: 'skip_all_permission_checks',
+      securityPolicy: { blockedOrigins: ['https://blocked.test'] },
+    })
+    expect(result.isError).toBe(true)
+    expect(responseText(result)).toContain('blocked')
+    expect(posted.filter(message => message.type === 'permission_request')).toHaveLength(0)
+
+    tabs.set(812, {
+      id: 812,
+      title: 'Bank',
+      url: 'https://www.chase.com/',
+      active: false,
+      windowId: 1,
+    })
+    localStore.allowedActionOrigins = ['https://www.chase.com']
+    posted.length = 0
+    permissionDecisionFor = () => 'allow_site_persistent'
+    result = await callTool('navigate', { tabId: 812, action: 'reload', permissionMode: 'ask' })
+    expect(result.isError).toBeUndefined()
+    let requests = posted.filter(message => message.type === 'permission_request')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({
+      origin: 'https://www.chase.com',
+      category: 'action',
+      risk: 'high-risk:banking',
+    })
+    result = await callTool('navigate', { tabId: 812, action: 'reload', permissionMode: 'ask' })
+    expect(result.isError).toBeUndefined()
+    requests = posted.filter(message => message.type === 'permission_request')
+    expect(requests).toHaveLength(2)
+    expect(localStore.allowedActionOrigins).toEqual(['https://www.chase.com'])
+
+    permissionDecisionFor = () => 'deny'
+    const beforeSkip = requests.length
+    result = await callTool('navigate', {
+      tabId: 812,
+      action: 'reload',
+      permissionMode: 'skip_all_permission_checks',
+    })
+    expect(result.isError).toBeUndefined()
+    expect(
+      posted.filter(message => message.type === 'permission_request'),
+    ).toHaveLength(beforeSkip)
+
+    tabs.set(813, {
+      id: 813,
+      title: 'Plan',
+      url: 'https://plan.test/',
+      active: false,
+      windowId: 1,
+    })
+    localStore.allowedOrigins = []
+    localStore.allowedActionOrigins = []
+    posted.length = 0
+    permissionDecisionFor = () => 'allow_once'
+    result = await callTool('read_page', {
+      tabId: 813,
+      permissionMode: 'follow_a_plan',
+    })
+    expect(result.isError).toBeUndefined()
+    result = await callTool('computer', {
+      tabId: 813,
+      action: 'left_click',
+      ref: 'e1',
+      permissionMode: 'follow_a_plan',
+    })
+    expect(result.isError).toBeUndefined()
+    expect(
+      posted.filter(message => message.type === 'permission_request'),
+    ).toHaveLength(0)
+
+    result = await callTool('tabs_context_mcp', {
+      createIfEmpty: true,
+      permissionMode: 'follow_a_plan',
+    })
+    expect(result.isError).toBeUndefined()
+    requests = posted.filter(message => message.type === 'permission_request')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({
+      category: 'action',
+      toolName: 'tabs_context_mcp',
+      risk: 'plan',
+    })
+
+    result = await callTool('tabs_create_mcp', {
+      url: 'https://new.test/',
+      permissionMode: 'follow_a_plan',
+    })
+    expect(result.isError).toBeUndefined()
+    requests = posted.filter(message => message.type === 'permission_request')
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toMatchObject({
+      origin: 'https://new.test',
+      category: 'action',
+      toolName: 'tabs_create_mcp',
+      risk: 'plan',
+    })
+
+    result = await callTool('browser_batch', {
+      tabId: 813,
+      permissionMode: 'follow_a_plan',
+      calls: [
+        { tool: 'tabs_create_mcp', input: { url: 'https://batchnew.test/' } },
+      ],
+    })
+    expect(result.isError).toBeUndefined()
+    requests = posted.filter(message => message.type === 'permission_request')
+    expect(requests).toHaveLength(3)
+    expect(requests[2]).toMatchObject({ risk: 'plan', toolName: 'tabs_create_mcp' })
+
+    tabs.set(814, {
+      id: 814,
+      title: 'Skip',
+      url: 'https://skip.test/',
+      active: false,
+      windowId: 1,
+    })
+    posted.length = 0
+    permissionDecisionFor = () => 'deny'
+    result = await callTool('read_page', {
+      tabId: 814,
+      permissionMode: 'skip_site_check',
+    })
+    expect(result.isError).toBeUndefined()
+    expect(
+      posted.filter(message => message.type === 'permission_request'),
+    ).toHaveLength(0)
+  })
+
+  test('tabs_context_mcp requires read consent and hides blocked origins', async () => {
+    localStore.allowedOrigins = []
+    localStore.allowedActionOrigins = []
+    localStore.allowAll = false
+    posted.length = 0
+    emit({ type: 'session_reset' })
+    await flush()
+    await flush()
+    tabs.set(831, {
+      id: 831,
+      title: 'Allowed tab',
+      url: 'https://tabs-allowed.test/page',
+      active: true,
+      windowId: 1,
+    })
+    tabs.set(832, {
+      id: 832,
+      title: 'Blocked tab',
+      url: 'https://tabs-blocked.test/secret',
+      active: false,
+      windowId: 1,
+    })
+    tabs.set(833, {
+      id: 833,
+      title: 'Denied tab',
+      url: 'https://tabs-denied.test/private',
+      active: false,
+      windowId: 1,
+    })
+    tabs.set(834, {
+      id: 834,
+      title: '',
+      url: 'about:blank',
+      active: false,
+      windowId: 1,
+    })
+    const securityPolicy = {
+      blockedOrigins: ['https://tabs-blocked.test'],
+    }
+    permissionDecisionFor = message =>
+      message.origin === 'https://tabs-allowed.test' ? 'allow_once' : 'deny'
+    try {
+      const result = await callTool('tabs_context_mcp', {
+        permissionMode: 'ask',
+        securityPolicy,
+      })
+      expect(result.isError).toBeUndefined()
+      const parsed = JSON.parse(responseText(result)) as {
+        tabs: Array<Record<string, unknown>>
+      }
+      expect(parsed.tabs.find(tab => tab.tabId === 831)).toMatchObject({
+        url: 'https://tabs-allowed.test/page',
+      })
+      expect(parsed.tabs.find(tab => tab.tabId === 832)).toBeUndefined()
+      expect(parsed.tabs.find(tab => tab.tabId === 833)).toBeUndefined()
+      expect(parsed.tabs.find(tab => tab.tabId === 834)).toBeDefined()
+      const requests = posted.filter(
+        message => message.type === 'permission_request',
+      )
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          origin: 'https://tabs-allowed.test',
+          category: 'read',
+          toolName: 'tabs_context_mcp',
+        }),
+      )
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          origin: 'https://tabs-denied.test',
+          category: 'read',
+          toolName: 'tabs_context_mcp',
+        }),
+      )
+      expect(
+        requests.some(request => request.origin === 'https://tabs-blocked.test'),
+      ).toBe(false)
+
+      permissionDecisionFor = () => 'allow_once'
+      const allowedAgain = await callTool('tabs_context_mcp', {
+        permissionMode: 'ask',
+        securityPolicy,
+      })
+      const parsedAgain = JSON.parse(responseText(allowedAgain)) as {
+        tabs: Array<Record<string, unknown>>
+      }
+      expect(parsedAgain.tabs.find(tab => tab.tabId === 833)).toMatchObject({
+        url: 'https://tabs-denied.test/private',
+      })
+      expect(parsedAgain.tabs.find(tab => tab.tabId === 832)).toBeUndefined()
+    } finally {
+      permissionDecisionFor = () => 'deny'
+    }
+  })
+
+  test('sensitive form input prompts once, is never saved, and refuses full access', async () => {
+    localStore.allowedOrigins = []
+    localStore.allowedActionOrigins = ['https://sensitive.test']
+    localStore.allowAll = false
+    posted.length = 0
+    emit({ type: 'session_reset' })
+    await flush()
+    await flush()
+    tabs.set(821, {
+      id: 821,
+      title: 'Sensitive',
+      url: 'https://sensitive.test/form',
+      active: true,
+      windowId: 1,
+    })
+    const previousHandler = pageMessageHandler
+    pageMessageHandler = message => {
+      if (message.method === 'form_input') {
+        const params = message.params as Record<string, unknown>
+        if (!params.__sensitiveApproved) {
+          return {
+            ok: false,
+            error: 'Sensitive field requires explicit confirmation',
+          }
+        }
+        return { ok: true, result: 'Filled 1 field' }
+      }
+      return { ok: true, result: 'page-result' }
+    }
+    try {
+      permissionDecisionFor = message =>
+        message.risk === 'sensitive' ? 'allow_site_session' : 'deny'
+      let result = await callTool('form_input', {
+        tabId: 821,
+        ref: 'e1',
+        value: 'secret',
+        confirm_sensitive: true,
+      })
+      expect(result.isError).toBeUndefined()
+      let requests = posted.filter(
+        message => message.type === 'permission_request',
+      )
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({
+        origin: 'https://sensitive.test',
+        category: 'action',
+        toolName: 'form_input',
+        risk: 'sensitive',
+      })
+      expect(localStore.allowedActionOrigins).toEqual(['https://sensitive.test'])
+
+      result = await callTool('form_input', {
+        tabId: 821,
+        ref: 'e1',
+        value: 'secret2',
+        confirm_sensitive: true,
+      })
+      expect(result.isError).toBeUndefined()
+      requests = posted.filter(message => message.type === 'permission_request')
+      expect(requests).toHaveLength(2)
+
+      permissionDecisionFor = () => 'deny'
+      result = await callTool('form_input', {
+        tabId: 821,
+        ref: 'e1',
+        value: 'secret3',
+      })
+      expect(result.isError).toBe(true)
+
+      // Agent-supplied internal confirmation flags must be stripped.
+      permissionDecisionFor = () => 'allow_once'
+      const promptsBeforeBypass = posted.filter(
+        message => message.type === 'permission_request',
+      ).length
+      result = await callTool('form_input', {
+        tabId: 821,
+        ref: 'e1',
+        value: 'bypass-attempt',
+        confirm_sensitive: true,
+        __sensitiveApproved: true,
+      })
+      expect(result.isError).toBeUndefined()
+      expect(
+        posted.filter(message => message.type === 'permission_request'),
+      ).toHaveLength(promptsBeforeBypass + 1)
+
+      permissionDecisionFor = () => 'allow_once'
+      result = await callTool('form_input', {
+        tabId: 821,
+        ref: 'e1',
+        value: 'secret4',
+        permissionMode: 'skip_all_permission_checks',
+      })
+      expect(result.isError).toBe(true)
+      expect(responseText(result)).toContain('full access')
+    } finally {
+      pageMessageHandler = previousHandler
+      permissionDecisionFor = () => 'deny'
+    }
+  })
+
+  test('background rejects runtime messages from other extension contexts', async () => {
+    const runtimeListener = listeners.runtimeMessage[0] as unknown as (
+      message: NativeMessage,
+      sender: { id?: string },
+      sendResponse: (response: unknown) => void,
+    ) => boolean
+    expect(runtimeListener).toBeDefined()
+    let called = false
+    let response: unknown
+    const rejected = runtimeListener(
+      { type: 'openclaude_status' },
+      { id: 'other-extension' },
+      value => {
+        called = true
+        response = value
+      },
+    )
+    expect(rejected).toBe(false)
+    expect(called).toBe(false)
+    expect(response).toBeUndefined()
+
+    const accepted = runtimeListener(
+      { type: 'openclaude_status' },
+      { id: 'test-extension-id' },
+      value => {
+        called = true
+        response = value
+      },
+    )
+    expect(accepted).toBe(true)
+    expect(called).toBe(true)
+    expect(response).toEqual({ connected: true })
   })
 })

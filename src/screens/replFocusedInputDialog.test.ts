@@ -60,4 +60,22 @@ describe('resolveCriticalInputDialog', () => {
       }),
     ).toBe('sandbox-permission');
   });
+
+  it('always returns chrome-permission regardless of animation gate', () => {
+    expect(
+      resolveCriticalInputDialog({
+        ...idle,
+        chromePermissionPending: true,
+        toolUseConfirmPending: true,
+        allowDialogsWithAnimation: false,
+      }),
+    ).toBe('chrome-permission');
+    expect(
+      resolveCriticalInputDialog({
+        ...idle,
+        sandboxPermissionPending: true,
+        chromePermissionPending: true,
+      }),
+    ).toBe('sandbox-permission');
+  });
 });

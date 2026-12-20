@@ -8,6 +8,11 @@ import {
   MAX_GIF_MEMORY_BYTES,
 } from './gif.js'
 import {
+  classifyChromeOrigin,
+  normalizeOrigin,
+  normalizeSecurityConfig,
+} from './policy.js'
+import {
   formatShortcutList,
   MAX_BATCH_CALLS,
   MAX_SHORTCUT_STEPS,
@@ -26,6 +31,7 @@ const MAX_COMPLETED_UPLOADS = 5
 const COMPLETED_UPLOAD_TTL_MS = 10 * 60 * 1000
 const MAX_COMPLETED_DOWNLOADS = 5
 const COMPLETED_DOWNLOAD_TTL_MS = 10 * 60 * 1000
+const PERMISSION_REQUEST_TIMEOUT_MS = 60_000
 const SHORTCUT_STORAGE_KEY = 'openClaudeShortcuts'
 const PAGE_TOOLS = new Set([
   'read_page',
@@ -52,6 +58,12 @@ const activeGifByTab = new Map()
 let sessionTabGroupId = null
 let ownedTabs = new Set()
 let sessionStateLoaded = false
+let nextPermissionRequestId = 1
+const pendingPermissionRequests = new Map()
+const sessionPermissions = {
+  read: { grants: new Set(), denies: new Set() },
+  action: { grants: new Set(), denies: new Set() },
+}
 
 function log(...args) {
   console.log('[OpenClaude in Chrome]', ...args)
@@ -110,6 +122,7 @@ function connectNative() {
     nativePort.onDisconnect.addListener(() => {
       nativePort = null
       log('native host disconnected:', chrome.runtime.lastError?.message || '')
+      clearSessionPermissionState()
       scheduleReconnect()
     })
     void sendIdentity()
@@ -593,11 +606,14 @@ async function handleGifCreator(params) {
   const action = params.action
   if (action === 'start') {
     const tab = await resolveTab(params)
-    if (!(await allowedFor(tab))) throw permissionError(tab)
-    await assertActionAllowed(
-      originFromUrl(tab.url),
-      params.permissionMode || permissionMode,
-    )
+    await ensureSitePermission({
+      origin: siteOrigin(tab.url),
+      category: 'action',
+      toolName: 'gif_creator',
+      actionSummary: 'Record a GIF of this tab',
+      params,
+      planSensitive: true,
+    })
     const id = String(params.recording_id || params.recordingId || `gif-${Date.now()}`)
     if (gifRecordings.has(id)) {
       throw new Error(`GIF recording already exists: ${id}`)
@@ -635,11 +651,14 @@ async function handleGifCreator(params) {
       throw new Error(`GIF recording ${recording.id} is stopped`)
     }
     const tab = await chrome.tabs.get(recording.tabId)
-    if (!(await allowedFor(tab))) throw permissionError(tab)
-    await assertActionAllowed(
-      originFromUrl(tab.url),
-      params.permissionMode || permissionMode,
-    )
+    await ensureSitePermission({
+      origin: siteOrigin(tab.url),
+      category: 'action',
+      toolName: 'gif_creator',
+      actionSummary: 'Capture another GIF frame',
+      params,
+      planSensitive: true,
+    })
     const shot = await cdp.captureGifFrame(
       recording.tabId,
       gifCaptureOptions(recording, params),
@@ -833,6 +852,7 @@ async function handleBrowserBatch(params) {
         ...input,
         tabId: input.tabId ?? params.tabId,
         permissionMode: params.permissionMode || permissionMode,
+        securityPolicy: params.securityPolicy,
         clientTypeId: params.clientTypeId,
       }),
   })
@@ -867,6 +887,7 @@ async function handleShortcutsExecute(params) {
         ...input,
         tabId: input.tabId ?? params.tabId,
         permissionMode: params.permissionMode || permissionMode,
+        securityPolicy: params.securityPolicy,
         clientTypeId: params.clientTypeId,
       }),
   })
@@ -894,19 +915,58 @@ async function handleUpdatePlan(params) {
 async function handleTabsContext(params) {
   await loadSessionState()
   let groupIds = new Set(await sessionGroupTabIds())
-  if (
-    (params.createIfEmpty || params.create_if_empty) &&
-    groupIds.size === 0
-  ) {
+  const wantsCreate = params.createIfEmpty || params.create_if_empty
+  if (wantsCreate && groupIds.size === 0) {
+    if (permissionModeFor(params) === 'follow_a_plan') {
+      await ensureSitePermission({
+        origin: '',
+        category: 'action',
+        toolName: 'tabs_context_mcp',
+        actionSummary: 'Create a session tab',
+        params,
+        planSensitive: true,
+      })
+    }
     const created = await chrome.tabs.create({})
     if (created?.id != null) {
       await trackOwnedTab(created.id)
       groupIds = new Set(await sessionGroupTabIds())
     }
   }
-  const tabs = await chrome.tabs.query({})
+  const rawTabs = await chrome.tabs.query({})
+  const readAccessByOrigin = new Map()
+  const visibleTabs = []
+  for (const tab of rawTabs) {
+    const origin = siteOrigin(tab.url)
+    if (!origin || origin === 'about:blank') {
+      visibleTabs.push(tab)
+      continue
+    }
+    let allowed = readAccessByOrigin.get(origin)
+    if (allowed === undefined) {
+      const risk = classifyChromeOrigin(origin, getSecurityConfig(params))
+      if (risk.level === 'blocked') {
+        allowed = false
+      } else {
+        try {
+          await ensureSitePermission({
+            origin,
+            category: 'read',
+            toolName: 'tabs_context_mcp',
+            actionSummary: 'List browser tab metadata',
+            params,
+          })
+          allowed = true
+        } catch {
+          allowed = false
+        }
+      }
+      readAccessByOrigin.set(origin, allowed)
+    }
+    if (allowed) visibleTabs.push(tab)
+  }
   return JSON.stringify({
-    tabs: tabs.map(tab => ({
+    tabs: visibleTabs.map(tab => ({
       tabId: tab.id,
       title: tab.title,
       url: tab.url,
@@ -935,10 +995,13 @@ async function handleTabsClose(params) {
     throw new Error(`Tab ${tabId} not found`)
   }
   if (!ownedTabs.has(tabId)) {
-    await assertActionAllowed(
-      originFromUrl(tab.url),
-      params.permissionMode || permissionMode,
-    )
+    await ensureSitePermission({
+      origin: siteOrigin(tab.url),
+      category: 'action',
+      toolName: 'tabs_close_mcp',
+      actionSummary: 'Close browser tab',
+      params,
+    })
   }
   await chrome.tabs.remove(tabId)
   ownedTabs.delete(tabId)
@@ -970,10 +1033,11 @@ async function onNativeMessage(message) {
       await handleUploadComplete(message)
       return
     case 'permission_response':
-      log('received permission response', message.requestId, message.decision)
+      handlePermissionResponse(message)
       return
     case 'session_reset':
       log('received session reset')
+      clearSessionPermissionState()
       clearUploadState()
       clearDownloadState()
       clearGifState()
@@ -982,6 +1046,7 @@ async function onNativeMessage(message) {
       void closeAllOwnedTabs()
       return
     case 'mcp_disconnected':
+      clearSessionPermissionState()
       clearUploadState()
       clearDownloadState()
       clearGifState()
@@ -1040,43 +1105,247 @@ function originFromUrl(url) {
   }
 }
 
-async function allowedFor(tab) {
-  const { allowedOrigins = [], allowAll = false } =
-    await chrome.storage.local.get({ allowedOrigins: [], allowAll: false })
-  if (allowAll) return true
-  const origin = originFromUrl(tab.url)
-  return Boolean(origin) && allowedOrigins.includes(origin)
+function siteOrigin(url) {
+  return normalizeOrigin(url) || originFromUrl(url)
 }
 
-function permissionError(tab) {
-  return new Error(
-    `Site ${tab.url} is not allowed. Open the extension options, allow this origin, then retry.`,
-  )
-}
-
-function isMutatingAction(method, params) {
-  if (method === 'javascript_tool') return true
-  if (method === 'form_input' || method === 'file_upload') return true
-  if (method === 'computer') {
-    return !['screenshot', 'wait', 'zoom'].includes(params.action)
+function normalizeOriginList(list) {
+  if (!Array.isArray(list)) return []
+  const normalized = []
+  for (const item of list) {
+    if (typeof item !== 'string') continue
+    const value = normalizeOrigin(item) || item.trim().toLowerCase()
+    if (value && !normalized.includes(value)) normalized.push(value)
   }
-  return false
+  return normalized
 }
 
-// In ask / follow_a_plan mode the user must opt a site into interactive
-// actions. Only CLI full access (skip_all_permission_checks) bypasses this.
-async function assertActionAllowed(
-  origin,
-  mode = permissionMode,
-) {
-  if (mode === 'skip_all_permission_checks') return
-  const { allowedActionOrigins = [] } = await chrome.storage.local.get({
-    allowedActionOrigins: [],
-  })
-  if (origin && allowedActionOrigins.includes(origin)) return
-  throw new Error(
-    `Interactive actions on ${origin || 'this site'} are blocked in "${mode}" mode. Allow actions for this site in the extension options, or switch OpenClaude to full access.`,
+function getSecurityConfig(params = {}) {
+  return normalizeSecurityConfig(params.securityPolicy)
+}
+
+function permissionModeFor(params = {}) {
+  return params.permissionMode || permissionMode
+}
+
+function permissionDeniedError(origin, category, toolName, reason) {
+  return new Error(
+    `Site ${origin || 'this site'} is not allowed for ${category} access (${toolName}): ${reason}.`,
   )
+}
+
+function clearSessionPermissionState() {
+  for (const pending of pendingPermissionRequests.values()) {
+    clearTimeout(pending.timer)
+    pending.resolve('deny')
+  }
+  pendingPermissionRequests.clear()
+  for (const category of ['read', 'action']) {
+    sessionPermissions[category].grants.clear()
+    sessionPermissions[category].denies.clear()
+  }
+}
+
+function requestExtensionPermission(request) {
+  if (!nativePort) return Promise.resolve('deny')
+  const requestId = nextPermissionRequestId++
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      pendingPermissionRequests.delete(requestId)
+      resolve('deny')
+    }, PERMISSION_REQUEST_TIMEOUT_MS)
+    pendingPermissionRequests.set(requestId, { resolve, timer })
+    try {
+      nativePort.postMessage({
+        type: 'permission_request',
+        requestId,
+        origin: request.origin,
+        category: request.category,
+        toolName: request.toolName,
+        ...(request.risk && { risk: request.risk }),
+        ...(request.actionSummary && { actionSummary: request.actionSummary }),
+      })
+    } catch {
+      clearTimeout(timer)
+      pendingPermissionRequests.delete(requestId)
+      resolve('deny')
+    }
+  })
+}
+
+function handlePermissionResponse(message) {
+  const pending = pendingPermissionRequests.get(message?.requestId)
+  if (!pending) return
+  clearTimeout(pending.timer)
+  pendingPermissionRequests.delete(message.requestId)
+  const decision = String(message.decision || 'deny')
+  const valid = [
+    'allow_once',
+    'allow_site_session',
+    'allow_site_persistent',
+    'deny',
+    'deny_site_session',
+  ]
+  pending.resolve(valid.includes(decision) ? decision : 'deny')
+}
+
+async function persistOriginGrant(category, origin) {
+  if (!origin) return
+  const key = category === 'read' ? 'allowedOrigins' : 'allowedActionOrigins'
+  const stored = await chrome.storage.local.get({ [key]: [] })
+  const existing = normalizeOriginList(stored[key])
+  if (existing.includes(origin)) return
+  await chrome.storage.local.set({ [key]: [...existing, origin] })
+}
+
+/**
+ * Enforces read/action site consent plus the local security policy. Returns
+ * when allowed and throws a clear permission error when denied.
+ */
+async function ensureSitePermission({
+  origin,
+  category,
+  toolName,
+  actionSummary,
+  params = {},
+  planSensitive = false,
+  sensitive = false,
+}) {
+  const normalizedOrigin = normalizeOrigin(origin) || ''
+  const riskInfo = classifyChromeOrigin(normalizedOrigin, getSecurityConfig(params))
+  if (riskInfo.level === 'blocked') {
+    throw new Error(
+      `Site ${normalizedOrigin || 'this site'} is blocked by OpenClaude in Chrome security policy (${riskInfo.reason || 'blocked origin'}).`,
+    )
+  }
+  const mode = permissionModeFor(params)
+  if (mode === 'skip_all_permission_checks') {
+    if (sensitive) {
+      throw new Error(
+        'Sensitive fields require explicit confirmation and cannot be changed in full access mode',
+      )
+    }
+    return
+  }
+  if (mode === 'skip_site_check' && !sensitive) return
+  if (mode === 'follow_a_plan' && !planSensitive && !sensitive) return
+
+  const stored = await chrome.storage.local.get({
+    allowedOrigins: [],
+    allowedActionOrigins: [],
+    allowAll: false,
+  })
+  const persistentList =
+    category === 'read' ? stored.allowedOrigins : stored.allowedActionOrigins
+  const persistent = normalizeOriginList(persistentList)
+  const state =
+    category === 'read' ? sessionPermissions.read : sessionPermissions.action
+  const highRiskAction = category === 'action' && riskInfo.level === 'high'
+  const planPrompt = Boolean(planSensitive && mode === 'follow_a_plan')
+  const oneTimeOnly = sensitive || highRiskAction || planPrompt
+
+  if (normalizedOrigin && state.denies.has(normalizedOrigin)) {
+    throw permissionDeniedError(
+      normalizedOrigin,
+      category,
+      toolName,
+      'denied for this session',
+    )
+  }
+  if (!oneTimeOnly) {
+    if (normalizedOrigin && state.grants.has(normalizedOrigin)) return
+    if (category === 'read' && stored.allowAll === true) return
+    if (normalizedOrigin && persistent.includes(normalizedOrigin)) return
+  }
+
+  const promptRisk = sensitive
+    ? 'sensitive'
+    : highRiskAction
+      ? `high-risk:${riskInfo.category || 'configured'}`
+      : planPrompt
+        ? 'plan'
+        : undefined
+  const decision = await requestExtensionPermission({
+    origin: normalizedOrigin,
+    category,
+    toolName,
+    risk: promptRisk,
+    actionSummary:
+      actionSummary ||
+      `${category === 'read' ? 'Read from' : 'Act on'} ${normalizedOrigin || 'browser'}`,
+  })
+  if (decision === 'deny_site_session') {
+    if (normalizedOrigin) state.denies.add(normalizedOrigin)
+    throw permissionDeniedError(
+      normalizedOrigin,
+      category,
+      toolName,
+      'denied for this session',
+    )
+  }
+  if (decision === 'deny') {
+    throw permissionDeniedError(
+      normalizedOrigin,
+      category,
+      toolName,
+      'permission declined, timed out, or requires interactive approval (pre-approve the origin in extension options for non-interactive sessions)',
+    )
+  }
+  if (decision === 'allow_site_session') {
+    if (!oneTimeOnly && normalizedOrigin) state.grants.add(normalizedOrigin)
+    return
+  }
+  if (decision === 'allow_site_persistent') {
+    if (!oneTimeOnly && normalizedOrigin) {
+      await persistOriginGrant(category, normalizedOrigin)
+    }
+    return
+  }
+  return
+}
+
+function getToolPermissionDescriptor(method, params = {}) {
+  if (method === 'computer') {
+    const readActions = new Set(['screenshot', 'wait'])
+    const action = String(params.action || 'action')
+    return {
+      category: readActions.has(action) ? 'read' : 'action',
+      actionSummary: readActions.has(action)
+        ? `Computer ${action}`
+        : `Perform ${action} on page`,
+    }
+  }
+  switch (method) {
+    case 'read_page':
+      return { category: 'read', actionSummary: 'Read page content' }
+    case 'get_page_text':
+      return { category: 'read', actionSummary: 'Read page text' }
+    case 'find':
+      return { category: 'read', actionSummary: 'Find page elements' }
+    case 'read_console_messages':
+      return { category: 'read', actionSummary: 'Read page console' }
+    case 'read_network_requests':
+      return { category: 'read', actionSummary: 'Read page network requests' }
+    case 'form_input':
+      return { category: 'action', actionSummary: 'Fill page form fields' }
+    case 'file_upload':
+      return { category: 'action', actionSummary: 'Upload a file to the page' }
+    case 'javascript_tool':
+      return { category: 'action', actionSummary: 'Run JavaScript on page' }
+    default:
+      return { category: 'read', actionSummary: `Use ${method}` }
+  }
+}
+
+async function ensurePageToolPermission(tab, method, params = {}) {
+  const descriptor = getToolPermissionDescriptor(method, params)
+  await ensureSitePermission({
+    origin: siteOrigin(tab.url),
+    category: descriptor.category,
+    toolName: method,
+    actionSummary: descriptor.actionSummary,
+    params,
+  })
 }
 
 async function ensureContentScript(tabId) {
@@ -1178,31 +1447,108 @@ async function capImageDataUrl(dataUrl, maxBase64 = MAX_SCREENSHOT_BASE64) {
   throw new Error('Screenshot is too large to transfer over the browser bridge')
 }
 
-async function handleTool(method, params) {
+function sanitizeToolParams(params = {}) {
+  const sanitized = { ...params }
+  delete sanitized.__sensitiveApproved
+  delete sanitized.confirm_sensitive
+  if (Array.isArray(sanitized.fields)) {
+    sanitized.fields = sanitized.fields.map(field => {
+      if (!field || typeof field !== 'object') return field
+      const copy = { ...field }
+      delete copy.__sensitiveApproved
+      delete copy.confirm_sensitive
+      return copy
+    })
+  }
+  return sanitized
+}
+
+async function detectSensitiveTarget(tabId, method, params) {
+  try {
+    if (method === 'form_input') {
+      return Boolean(await cdp.hasSensitiveFormTarget(tabId, params))
+    }
+    if (method === 'computer' && params.action === 'type') {
+      return Boolean(await cdp.isSensitiveTarget(tabId, params))
+    }
+  } catch {
+    // Fall back to the page scripts' own sensitive-field guards.
+  }
+  return false
+}
+
+function isSensitiveGuardError(error) {
+  const message = String(error?.message || error).toLowerCase()
+  return (
+    message.includes('sensitive field requires explicit confirmation') ||
+    message.includes('sensitive fields require explicit confirmation')
+  )
+}
+
+async function runPageToolFallback(tabId, method, params) {
+  try {
+    return await pageTool(tabId, method, params)
+  } catch (error) {
+    if (
+      !isSensitiveGuardError(error) ||
+      (method !== 'form_input' &&
+        !(method === 'computer' && params.action === 'type'))
+    ) {
+      throw error
+    }
+    const tab = await chrome.tabs.get(tabId)
+    await ensureSitePermission({
+      origin: siteOrigin(tab.url),
+      category: 'action',
+      toolName: method,
+      actionSummary:
+        method === 'form_input'
+          ? 'Fill a sensitive form field'
+          : 'Type into a sensitive field',
+      params,
+      sensitive: true,
+    })
+    return pageTool(tabId, method, { ...params, __sensitiveApproved: true })
+  }
+}
+
+async function handleTool(method, rawParams) {
+  const params = sanitizeToolParams(rawParams)
   if (PAGE_TOOLS.has(method)) {
     const tab = await resolveTab(params)
-    if (!(await allowedFor(tab))) throw permissionError(tab)
-    if (isMutatingAction(method, params)) {
-      await assertActionAllowed(
-        originFromUrl(tab.url),
-        params.permissionMode || permissionMode,
-      )
+    let toolParams = params
+    const sensitive = await detectSensitiveTarget(tab.id, method, toolParams)
+    if (sensitive) {
+      await ensureSitePermission({
+        origin: siteOrigin(tab.url),
+        category: 'action',
+        toolName: method,
+        actionSummary:
+          method === 'form_input'
+            ? 'Fill a sensitive form field'
+            : 'Type into a sensitive field',
+        params: toolParams,
+        sensitive: true,
+      })
+      toolParams = { ...toolParams, __sensitiveApproved: true }
+    } else {
+      await ensurePageToolPermission(tab, method, toolParams)
     }
     if (method === 'javascript_tool') {
-      return executeJavascript(tab.id, params.text)
+      return executeJavascript(tab.id, toolParams.text)
     }
     if (method === 'file_upload') {
-      return handleFileUpload(tab, params)
+      return handleFileUpload(tab, toolParams)
     }
-    if (method === 'computer' && (params.action === 'screenshot' || params.action === 'zoom')) {
+    if (method === 'computer' && (toolParams.action === 'screenshot' || toolParams.action === 'zoom')) {
       try {
-        const result = await cdp.handlePageTool(tab.id, method, params)
+        const result = await cdp.handlePageTool(tab.id, method, toolParams)
         if (result != null) return result
       } catch (error) {
-        if (params.action === 'zoom') throw error
+        if (toolParams.action === 'zoom') throw error
         log('CDP screenshot failed, falling back:', String(error))
       }
-      if (params.action === 'zoom') {
+      if (toolParams.action === 'zoom') {
         throw new Error('zoom requires debugger access to this tab')
       }
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
@@ -1219,9 +1565,34 @@ async function handleTool(method, params) {
         ],
       }
     }
-    const cdpResult = await cdp.handlePageTool(tab.id, method, params)
+    let cdpResult
+    try {
+      cdpResult = await cdp.handlePageTool(tab.id, method, toolParams)
+    } catch (error) {
+      if (
+        !isSensitiveGuardError(error) ||
+        (method !== 'form_input' &&
+          !(method === 'computer' && toolParams.action === 'type'))
+      ) {
+        throw error
+      }
+      const currentTab = await chrome.tabs.get(tab.id)
+      await ensureSitePermission({
+        origin: siteOrigin(currentTab.url),
+        category: 'action',
+        toolName: method,
+        actionSummary:
+          method === 'form_input'
+            ? 'Fill a sensitive form field'
+            : 'Type into a sensitive field',
+        params: toolParams,
+        sensitive: true,
+      })
+      toolParams = { ...toolParams, __sensitiveApproved: true }
+      cdpResult = await cdp.handlePageTool(tab.id, method, toolParams)
+    }
     if (cdpResult != null) return cdpResult
-    return pageTool(tab.id, method, params)
+    return runPageToolFallback(tab.id, method, toolParams)
   }
 
   switch (method) {
@@ -1242,17 +1613,23 @@ async function handleTool(method, params) {
     case 'get_download_chunk':
       return handleDownloadChunk(params)
     case 'tabs_create_mcp': {
+      let targetOrigin = ''
       if (params.url) {
-        let targetOrigin = ''
         try {
-          targetOrigin = new URL(String(params.url)).origin
+          targetOrigin = siteOrigin(new URL(String(params.url)).origin)
         } catch {
           // Non-URL schemes have no origin and cannot be allowed for actions.
         }
-        await assertActionAllowed(
-          targetOrigin,
-          params.permissionMode || permissionMode,
-        )
+      }
+      if (params.url || permissionModeFor(params) === 'follow_a_plan') {
+        await ensureSitePermission({
+          origin: targetOrigin,
+          category: 'action',
+          toolName: 'tabs_create_mcp',
+          actionSummary: params.url ? 'Open a new browser tab' : 'Create a new tab',
+          params,
+          planSensitive: true,
+        })
       }
       const tab = await chrome.tabs.create(params.url ? { url: params.url } : {})
       if (tab?.id != null) {
@@ -1269,19 +1646,24 @@ async function handleTool(method, params) {
       if (action === 'goto' && !params.url) {
         throw new Error('navigate requires a url for goto')
       }
-      let targetOrigin = originFromUrl(tab.url)
+      let targetOrigin = siteOrigin(tab.url)
       if (action === 'goto') {
         try {
-          targetOrigin = new URL(String(params.url), tab.url || undefined).origin
+          targetOrigin = siteOrigin(
+            new URL(String(params.url), tab.url || undefined).origin,
+          )
         } catch {
           // Non-URL schemes have no origin and cannot be allowed for actions.
           targetOrigin = ''
         }
       }
-      await assertActionAllowed(
-        targetOrigin,
-        params.permissionMode || permissionMode,
-      )
+      await ensureSitePermission({
+        origin: targetOrigin,
+        category: 'action',
+        toolName: 'navigate',
+        actionSummary: `Navigate tab (${action})`,
+        params,
+      })
       const cdpWait = await cdp.prepareLoadWait(tab.id)
       const tabWait = prepareTabLoadWait(tab.id)
       try {
@@ -1358,7 +1740,8 @@ function sendPrompt(prompt, tabId) {
   })
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender?.id !== chrome.runtime.id) return false
   if (message?.type === 'openclaude_prompt') {
     try {
       sendPrompt(message.prompt, message.tabId)

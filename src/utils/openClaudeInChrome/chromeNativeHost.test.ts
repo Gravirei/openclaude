@@ -30,13 +30,14 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
   })
 
   function createFrameReader(stream: NodeJS.ReadableStream): {
-    next: () => Promise<unknown>
+    next: (timeoutMs?: number) => Promise<unknown>
   } {
     let buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0)
     const queue: unknown[] = []
     let waiting: {
       resolve: (message: unknown) => void
       reject: (error: Error) => void
+      timer?: ReturnType<typeof setTimeout>
     } | null = null
 
     const drain = () => {
@@ -45,12 +46,14 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
         buffer = rest
         queue.push(...messages)
       } catch (error) {
+        if (waiting?.timer) clearTimeout(waiting.timer)
         waiting?.reject(error as Error)
         waiting = null
         return
       }
       if (waiting && queue.length > 0) {
-        const { resolve } = waiting
+        const { resolve, timer } = waiting
+        if (timer) clearTimeout(timer)
         waiting = null
         resolve(queue.shift())
       }
@@ -61,15 +64,23 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
       drain()
     })
     stream.once('end', () => {
+      if (waiting?.timer) clearTimeout(waiting.timer)
       waiting?.reject(new Error('stream ended'))
       waiting = null
     })
 
     return {
-      next: () => {
+      next: (timeoutMs?: number) => {
         if (queue.length > 0) return Promise.resolve(queue.shift())
         return new Promise((resolve, reject) => {
-          waiting = { resolve, reject }
+          const waiter: typeof waiting = { resolve, reject }
+          if (timeoutMs !== undefined) {
+            waiter.timer = setTimeout(() => {
+              if (waiting === waiter) waiting = null
+              resolve(null)
+            }, timeoutMs)
+          }
+          waiting = waiter
         })
       },
     }
@@ -256,6 +267,99 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
         disconnected = (await chromeReader.next()) as Record<string, unknown>
       } while (disconnected.type !== 'mcp_disconnected')
       expect(disconnected.type).toBe('mcp_disconnected')
+    },
+    15_000,
+  )
+
+  test(
+    'routes permission requests only to the client that issued the last tool request',
+    async () => {
+      scratch = await mkdtemp(join(tmpdir(), 'openclaude-native-host-'))
+      const scriptPath = join(scratch, 'host.ts')
+      await writeFile(
+        scriptPath,
+        `import { runChromeNativeHost } from ${JSON.stringify(join(import.meta.dir, 'chromeNativeHost.ts'))}\nvoid runChromeNativeHost()\n`,
+      )
+
+      child = spawn(process.execPath, [scriptPath], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, USER_TYPE: '' },
+      })
+      const hostSocketPath = join(getSocketDir(), `${child.pid}.sock`)
+      const deadline = Date.now() + 5_000
+      while (!existsSync(hostSocketPath) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+      expect(existsSync(hostSocketPath)).toBe(true)
+
+      const socketA = createConnection(hostSocketPath)
+      const socketB = createConnection(hostSocketPath)
+      try {
+        await Promise.all(
+          [socketA, socketB].map(
+            conn =>
+              new Promise<void>((resolve, reject) => {
+                conn.once('connect', resolve)
+                conn.once('error', reject)
+              }),
+          ),
+        )
+        socket = socketA
+        const readerA = createFrameReader(socketA)
+        const readerB = createFrameReader(socketB)
+        const chromeReader = createFrameReader(child.stdout!)
+
+        const waitForToolRequest = async (requestId: number) => {
+          let frame: Record<string, unknown>
+          do {
+            frame = (await chromeReader.next()) as Record<string, unknown>
+          } while (
+            frame.type !== 'tool_request' ||
+            frame.requestId !== requestId
+          )
+        }
+
+        socketA.write(
+          encodeFrame({ requestId: 1, method: 'read_page', params: {} }),
+        )
+        await waitForToolRequest(1)
+        child.stdin!.write(
+          encodeFrame({
+            type: 'permission_request',
+            requestId: 55,
+            origin: 'https://a.test',
+            category: 'read',
+            toolName: 'read_page',
+          }),
+        )
+        expect(await readerA.next(1_000)).toMatchObject({
+          type: 'permission_request',
+          requestId: 55,
+        })
+        expect(await readerB.next(150)).toBeNull()
+
+        socketB.write(
+          encodeFrame({ requestId: 2, method: 'get_page_text', params: {} }),
+        )
+        await waitForToolRequest(2)
+        child.stdin!.write(
+          encodeFrame({
+            type: 'permission_request',
+            requestId: 56,
+            origin: 'https://b.test',
+            category: 'read',
+            toolName: 'get_page_text',
+          }),
+        )
+        expect(await readerB.next(1_000)).toMatchObject({
+          type: 'permission_request',
+          requestId: 56,
+        })
+        expect(await readerA.next(150)).toBeNull()
+      } finally {
+        socketA.destroy()
+        socketB.destroy()
+      }
     },
     15_000,
   )

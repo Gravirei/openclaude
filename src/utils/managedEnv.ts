@@ -5,6 +5,7 @@ import { canonicalizeEnvKeys } from './envRebrand.js'
 import { reapplyRememberedEnvFileValues } from './envFile.js'
 import { isEnvTruthy } from './envUtils.js'
 import {
+  isChromeProtectedEnvKey,
   isCodeModeEnvKey,
   isProviderManagedEnvVar,
   SAFE_ENV_VARS,
@@ -105,36 +106,46 @@ function filterSettingsEnv(
  * Interactive activation separately uses the original process snapshot and
  * trusted user settings.
  */
-function withoutProjectScopedCodeModeEnv(
+function withoutProjectScopedProtectedEnv(
   env: Record<string, string> | undefined,
+  isProtectedKey: (key: string) => boolean,
 ): Record<string, string> {
   if (!env) return {}
   const canonical = canonicalizeEnvKeys(env)
-  if (!Object.keys(canonical).some(isCodeModeEnvKey)) return canonical
+  if (!Object.keys(canonical).some(isProtectedKey)) return canonical
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(canonical)) {
-    if (!isCodeModeEnvKey(key)) out[key] = value
+    if (!isProtectedKey(key)) out[key] = value
   }
   // Settings env keys preserve casing and Windows treats variable names
   // case-insensitively, so reconstruction keeps the exact key casing the
   // winning trusted source used.
-  let nonProjectKey: string | undefined
-  let nonProjectValue: string | undefined
   for (const source of TRUSTED_SETTING_SOURCES) {
     if (!isSettingSourceEnabled(source)) continue
     for (const [key, value] of Object.entries(
       canonicalizeEnvKeys(getSettingsForSource(source)?.env),
     )) {
-      if (isCodeModeEnvKey(key)) {
-        nonProjectKey = key
-        nonProjectValue = value
-      }
+      if (isProtectedKey(key)) out[key] = value
     }
   }
-  if (nonProjectKey !== undefined && nonProjectValue !== undefined) {
-    out[nonProjectKey] = nonProjectValue
-  }
   return out
+}
+
+function withoutProjectScopedCodeModeEnv(
+  env: Record<string, string> | undefined,
+): Record<string, string> {
+  return withoutProjectScopedProtectedEnv(env, isCodeModeEnvKey)
+}
+
+/**
+ * Project/local settings must not be able to enable OpenClaude in Chrome or
+ * escalate its permission mode. Only user settings, flag settings, managed
+ * policy, an explicit CLI flag, or /chrome may change these.
+ */
+function withoutProjectScopedChromeEnv(
+  env: Record<string, string> | undefined,
+): Record<string, string> {
+  return withoutProjectScopedProtectedEnv(env, isChromeProtectedEnvKey)
 }
 
 /**
@@ -217,7 +228,9 @@ export function applySafeConfigEnvironmentVariables(): void {
   // provider-routing vars, which filterSettingsEnv strips from every source
   // when OPENCLAUDE_PROVIDER_MANAGED_BY_HOST is set.
   const settingsEnv = filterSettingsEnv(
-    withoutProjectScopedCodeModeEnv(getSettings_DEPRECATED()?.env),
+    withoutProjectScopedCodeModeEnv(
+      withoutProjectScopedChromeEnv(getSettings_DEPRECATED()?.env),
+    ),
   )
   for (const [key, value] of Object.entries(settingsEnv)) {
     if (SAFE_ENV_VARS.has(key.toUpperCase())) {
@@ -255,7 +268,9 @@ export function applyConfigEnvironmentVariables(): void {
     Object.assign(
       process.env,
       filterSettingsEnv(
-        withoutProjectScopedCodeModeEnv(getSettings_DEPRECATED()?.env),
+        withoutProjectScopedCodeModeEnv(
+          withoutProjectScopedChromeEnv(getSettings_DEPRECATED()?.env),
+        ),
       ),
     )
 

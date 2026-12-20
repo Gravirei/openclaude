@@ -20,10 +20,13 @@
   <body>
     <h1>OpenClaude in Chrome — site permissions</h1>
     <p>
-      OpenClaude can only read and interact with pages on origins you allow here.
-      Tab listing, navigation and new tabs do not need a site permission.
+      By default OpenClaude asks in the CLI before reading or acting on a new
+      origin. Origins listed here are persistently pre-approved and work even
+      without an interactive session. Tab metadata for non-blank origins also
+      uses read consent; unapproved or blocked tabs are omitted from tab
+      listings.
     </p>
-    <label><input type="checkbox" id="allowAll" /> Allow all sites (not recommended)</label>
+    <label><input type="checkbox" id="allowAll" /> Allow all sites for reading (not recommended)</label>
     <div class="row">
       <input type="text" id="origin" placeholder="https://example.com" />
       <button id="add">Add current tab origin</button>
@@ -32,8 +35,11 @@
     <ul id="origins"></ul>
     <h2>Interactive actions (click, type, navigate, scripts)</h2>
     <p>
-      In the default ask mode, interactive actions are only allowed on origins
-      listed here. Switch OpenClaude to full access to skip this check.
+      Pre-approve origins for clicks, typing, navigation, form input, uploads,
+      JavaScript and GIF recording. Unknown origins still ask in the CLI ask
+      mode; plan mode only asks for GIF recording, new tabs, and
+      tabs_context_mcp(createIfEmpty). Blocked origins and sensitive fields
+      cannot be pre-approved, and full access still refuses sensitive fields.
     </p>
     <div class="row">
       <button id="addAction">Allow actions on this origin</button>

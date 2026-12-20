@@ -33,12 +33,26 @@ const browserPromptNotificationSchema = lazySchema(() =>
   }),
 )
 
+export type OpenClaudeInChromePermissionMode =
+  | 'ask'
+  | 'follow_a_plan'
+  | 'skip_site_check'
+  | 'skip_all_permission_checks'
+
 export function getOpenClaudeInChromePermissionMode(
   toolPermissionMode: PermissionMode,
-): 'ask' | 'skip_all_permission_checks' {
-  return toolPermissionMode === 'fullAccess'
-    ? 'skip_all_permission_checks'
-    : 'ask'
+): OpenClaudeInChromePermissionMode {
+  switch (toolPermissionMode) {
+    case 'fullAccess':
+    case 'bypassPermissions':
+      return 'skip_all_permission_checks'
+    case 'plan':
+      return 'follow_a_plan'
+    case 'auto':
+      return 'skip_site_check'
+    default:
+      return 'ask'
+  }
 }
 
 /**

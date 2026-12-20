@@ -5,6 +5,7 @@ import type {
   BrowserInfo,
   Logger,
   NotificationHandler,
+  PermissionDecision,
   PermissionRequestHandler,
   ToolResultPayload,
 } from './types.js'
@@ -82,7 +83,29 @@ export class BrowserRegistry {
           this.options.onNotification?.(notification)
         })
         client.setPermissionRequestHandler(request => {
-          this.options.onPermissionRequest?.(request)
+          if (!client.hasPendingCalls()) {
+            // Idle sessions and pickers must not answer consent prompts that
+            // belong to another client's in-flight tool call.
+            this.options.logger.debug(
+              `[OpenClaude in Chrome] ignoring permission request for ${request.origin} (no pending call)`,
+            )
+            return
+          }
+          const respond = (decision: PermissionDecision) =>
+            client.respondToPermission(request.requestId, decision)
+          if (this.options.onPermissionRequest) {
+            try {
+              this.options.onPermissionRequest(request, respond)
+            } catch {
+              void Promise.resolve(respond('deny')).catch(() => {})
+            }
+          } else {
+            // Pickers and transient registries must not answer consent prompts
+            // that belong to a live CLI session.
+            this.options.logger.debug(
+              `[OpenClaude in Chrome] ignoring permission request for ${request.origin} (no handler)`,
+            )
+          }
         })
         if (!(await client.connect())) {
           client.close()

@@ -7,6 +7,11 @@ import {
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js'
 import { zodToJsonSchema } from '../../zodToJsonSchema.js'
+import {
+  classifyChromeOrigin,
+  normalizeOrigin,
+} from '../policy.js'
+import { loadChromeSecurityConfig } from '../securityConfig.js'
 import { guessMimeType, readSafeUploadFiles } from './fileUpload.js'
 import { BrowserRegistry } from './registry.js'
 import {
@@ -32,7 +37,31 @@ const PERMISSION_MODES: readonly PermissionMode[] = [
   'ask',
   'skip_all_permission_checks',
   'follow_a_plan',
+  'skip_site_check',
 ]
+
+function blockedOriginErrorForTool(
+  name: string,
+  toolArgs: Record<string, unknown>,
+  securityPolicy: ReturnType<typeof loadChromeSecurityConfig>,
+): string | null {
+  let url: string | undefined
+  if (
+    name === 'navigate' &&
+    (toolArgs.action === undefined || toolArgs.action === 'goto') &&
+    typeof toolArgs.url === 'string'
+  ) {
+    url = toolArgs.url
+  } else if (name === 'tabs_create_mcp' && typeof toolArgs.url === 'string') {
+    url = toolArgs.url
+  }
+  if (!url || !/^https?:\/\//i.test(url)) return null
+  const origin = normalizeOrigin(url)
+  if (!origin) return null
+  const risk = classifyChromeOrigin(origin, securityPolicy)
+  if (risk.level !== 'blocked') return null
+  return `Chrome security policy blocked ${origin}: ${risk.reason || 'blocked origin'}`
+}
 
 function isPermissionMode(value: unknown): value is PermissionMode {
   return PERMISSION_MODES.some(mode => mode === value)
@@ -96,11 +125,21 @@ export function createOpenClaudeInChromeMcpServer(
         params: notification.params as Record<string, unknown> | undefined,
       })
     },
-    onPermissionRequest: request => {
-      // M3 replaces this with the interactive CLI/VS Code permission flow.
+    onPermissionRequest: (request, respond) => {
       context.logger.debug(
         `[OpenClaude in Chrome] permission requested for ${request.origin}`,
       )
+      if (context.onPermissionRequest) {
+        try {
+          context.onPermissionRequest(request, async decision => {
+            await respond?.(decision)
+          })
+        } catch {
+          void Promise.resolve(respond?.('deny')).catch(() => {})
+        }
+      } else {
+        void Promise.resolve(respond?.('deny')).catch(() => {})
+      }
     },
   })
 
@@ -168,6 +207,7 @@ export function createOpenClaudeInChromeMcpServer(
       }),
       uploads,
       permissionMode,
+      securityPolicy: loadChromeSecurityConfig(),
       clientTypeId: context.clientTypeId,
     })
   }
@@ -241,6 +281,7 @@ export function createOpenClaudeInChromeMcpServer(
         ref: toolArgs.source_ref,
         ...(toolArgs.tabId !== undefined && { tabId: toolArgs.tabId }),
         permissionMode,
+        securityPolicy: loadChromeSecurityConfig(),
         clientTypeId: context.clientTypeId,
       })
       const image = Array.isArray(shot.content)
@@ -309,6 +350,7 @@ export function createOpenClaudeInChromeMcpServer(
     const payload = await registry.call('gif_creator', {
       ...toolArgs,
       permissionMode,
+      securityPolicy: loadChromeSecurityConfig(),
       clientTypeId: context.clientTypeId,
     })
     if (action !== 'export' || payload.isError === true) return payload
@@ -456,6 +498,13 @@ export function createOpenClaudeInChromeMcpServer(
       }
 
       try {
+        const securityPolicy = loadChromeSecurityConfig()
+        const blockedError = blockedOriginErrorForTool(
+          name,
+          toolArgs,
+          securityPolicy,
+        )
+        if (blockedError) throw new Error(blockedError)
         let resultPayload: ToolResultPayload
         if (name === 'list_connected_browsers') {
           const browsers = await registry.listBrowsers()
@@ -497,6 +546,7 @@ export function createOpenClaudeInChromeMcpServer(
           const payload = await registry.call(name, {
             ...toolArgs,
             permissionMode,
+            securityPolicy,
             clientTypeId: context.clientTypeId,
           })
           if (name === 'computer') {

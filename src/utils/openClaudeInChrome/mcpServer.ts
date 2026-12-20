@@ -15,6 +15,7 @@ import type {
   PermissionMode,
 } from './browser/index.js'
 import { getAllSocketPaths, getSecureSocketPath } from './common.js'
+import { requestOpenClaudeInChromePermission } from './permissionBroker.js'
 
 const EXTENSION_INSTALL_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md'
 
@@ -26,6 +27,7 @@ const PERMISSION_MODES: readonly PermissionMode[] = [
   'ask',
   'skip_all_permission_checks',
   'follow_a_plan',
+  'skip_site_check',
 ]
 
 function isPermissionMode(raw: string): raw is PermissionMode {
@@ -95,6 +97,11 @@ export function createChromeContext(
         ...config,
         openClaudeInChromeSelectedBrowserDeviceId: deviceId,
       }))
+    },
+    onPermissionRequest: (request, respond) => {
+      void requestOpenClaudeInChromePermission(request).then(decision =>
+        respond(decision).catch(() => {}),
+      )
     },
     ...(initialPermissionMode && { initialPermissionMode }),
     trackEvent: (eventName, metadata) => {

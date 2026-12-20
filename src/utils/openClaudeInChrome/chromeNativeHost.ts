@@ -121,6 +121,7 @@ class ChromeNativeHost {
   private running = false
   private socketPath: string | null = null
   private extensionIdentity: Record<string, unknown> | null = null
+  private lastToolRequestClientId: number | null = null
 
   private sendToMcpClient(
     client: McpClient,
@@ -367,7 +368,22 @@ class ChromeNativeHost {
         break
       }
 
-      case 'permission_request':
+      case 'permission_request': {
+        // Route consent prompts only to the MCP client whose tool call
+        // triggered them, so pickers or other sessions cannot answer/deny a
+        // live session's prompt.
+        const client =
+          this.lastToolRequestClientId != null
+            ? this.mcpClients.get(this.lastToolRequestClientId)
+            : undefined
+        if (client) {
+          this.sendToMcpClient(client, message)
+        } else {
+          this.broadcastToMcpClients(message)
+        }
+        break
+      }
+
       case 'session_state':
       case 'upload_ack':
       case 'upload_result':
@@ -529,6 +545,9 @@ class ChromeNativeHost {
               typeof forward.method === 'string' ? `: ${forward.method}` : ''
             }`,
           )
+          if (forward.type === 'tool_request') {
+            this.lastToolRequestClientId = clientId
+          }
           sendChromeMessage(serialized)
         } catch (e) {
           log(`Failed to parse tool request from MCP client ${clientId}:`, e)
@@ -545,6 +564,9 @@ class ChromeNativeHost {
         `MCP client ${clientId} disconnected. Remaining clients: ${this.mcpClients.size - 1}`,
       )
       this.mcpClients.delete(clientId)
+      if (this.lastToolRequestClientId === clientId) {
+        this.lastToolRequestClientId = null
+      }
 
       // Only notify Chrome when the last MCP client disconnects. Transient
       // probe connections (for example the /chrome browser picker or /clear

@@ -15,7 +15,6 @@ import { isEnvDefinedFalsy, isEnvTruthy } from '../envUtils.js'
 import { execFileNoThrowWithCwd } from '../execFileNoThrow.js'
 import { getPlatform } from '../platform.js'
 import { jsonStringify } from '../slowOperations.js'
-import { BROWSER_TOOLS } from './browser/index.js'
 import {
   OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME,
   getAllBrowserDataPaths,
@@ -101,12 +100,13 @@ export function setupOpenClaudeInChrome(): {
 } {
   const isNativeBuild = isInBundledMode()
   const launches = resolveOpenClaudeInChromeLaunches({ isNativeBuild })
-  const allowedTools = BROWSER_TOOLS.map(
-    tool => `mcp__openclaude-in-chrome__${tool.name}`,
-  )
+  // Browser tools go through the normal CLI permission system (including
+  // explicit `permissions.allow` rules) instead of being implicitly allowed.
+  const allowedTools: string[] = []
 
   const env: Record<string, string> = {}
-  if (getSessionDangerousPermissionMode() === 'fullAccess') {
+  const dangerousMode = getSessionDangerousPermissionMode()
+  if (dangerousMode === 'fullAccess' || dangerousMode === 'bypassPermissions') {
     env.OPENCLAUDE_CHROME_PERMISSION_MODE = 'skip_all_permission_checks'
   }
   const hasEnv = Object.keys(env).length > 0

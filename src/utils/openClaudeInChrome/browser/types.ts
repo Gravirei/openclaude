@@ -16,8 +16,9 @@ export type Logger = {
 
 export type PermissionMode =
   | 'ask'
-  | 'skip_all_permission_checks'
   | 'follow_a_plan'
+  | 'skip_site_check'
+  | 'skip_all_permission_checks'
 
 export type TextContent = { type: 'text'; text: string }
 export type ImageContent = {
@@ -61,6 +62,7 @@ export type PermissionDecision =
   | 'allow_site_session'
   | 'allow_site_persistent'
   | 'deny'
+  | 'deny_site_session'
 
 export type PermissionRequestPayload = {
   requestId: number
@@ -71,8 +73,13 @@ export type PermissionRequestPayload = {
   actionSummary?: string
 }
 
+export type PermissionResponder = (
+  decision: PermissionDecision,
+) => void | Promise<void>
+
 export type PermissionRequestHandler = (
   request: PermissionRequestPayload,
+  respond?: PermissionResponder,
 ) => void
 
 export type UploadResult = {
@@ -101,6 +108,10 @@ export type BrowserContext = {
   /** Device ID selected with `select_browser` or `/chrome` (persisted per user). */
   getSelectedBrowserDeviceId?: () => string | undefined
   setSelectedBrowserDeviceId?: (deviceId: string | undefined) => void
+  onPermissionRequest?: (
+    request: PermissionRequestPayload,
+    respond: (decision: PermissionDecision) => Promise<void>,
+  ) => void
   trackEvent: (
     eventName: string,
     metadata?: Record<string, unknown>,

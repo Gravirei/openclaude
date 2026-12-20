@@ -160,6 +160,10 @@ export class BrowserBridgeClient {
     return this.socket !== null && !this.socket.destroyed
   }
 
+  hasPendingCalls(): boolean {
+    return this.pending.size > 0
+  }
+
   async connect(): Promise<boolean> {
     return this.ensureConnected()
   }
