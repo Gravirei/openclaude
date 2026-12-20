@@ -27,6 +27,15 @@ When using browser automation tools, stay focused on the specific task. If you e
 
 Explain what you attempted, what went wrong, and ask how the user would like to proceed. Do not keep retrying the same failing browser action or explore unrelated pages without checking in first.
 
+## Forms, uploads, and shortcuts
+
+- Use mcp__openclaude-in-chrome__form_input to fill fields by ref instead of synthesizing keystrokes; it handles text inputs, textareas, selects (including multiple), checkboxes/radios, contenteditable elements, and date/number validation, and dispatches input/change events. Sensitive fields (password, OTP, credit-card) require explicit confirmation and are never filled in full access mode.
+- Use mcp__openclaude-in-chrome__file_upload to upload local files into a file input or drop target after the CLI validates path safety, size limits, and Read deny rules. Use upload_image for image inputs from a prior screenshot, a page element ref, inline base64, or a local path.
+- Use mcp__openclaude-in-chrome__tabs_context_mcp with createIfEmpty: true when you need a session tab, and tabs_close_mcp to close tabs. Session-created tabs are added to an OpenClaude tab group.
+- Use browser_batch for a short sequential list of browser calls (max 25, no nested batches); it stops on the first error unless continueOnError is true.
+- Use gif_creator (start, add_frame, stop, export) to record a short GIF; use shortcuts_list / shortcuts_execute to replay saved extension shortcuts, and update_plan to show the current plan in the extension popup.
+- When multiple browsers are connected, use list_connected_browsers, select_browser, or switch_browser to choose the target device.
+
 ## Tab context and session startup
 
 IMPORTANT: At the start of each browser automation session, call mcp__openclaude-in-chrome__tabs_context_mcp first to get information about the user's current browser tabs. Use this context to understand what the user might want to work with before creating new tabs.

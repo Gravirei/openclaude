@@ -2,6 +2,10 @@ import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/pr
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import ignore from 'ignore'
+import {
+  getFlagSettingsInline,
+  getFlagSettingsPath,
+} from '../../../bootstrap/state.js'
 import type { ToolContent } from './types.js'
 
 const CREDENTIAL_DIRECTORIES = new Set([
@@ -66,6 +70,11 @@ async function listPermissionSettingsEntries(
     { file: join(configDir, 'cowork_settings.json'), root: configDir },
     { file: join(managedDir, 'managed-settings.json'), root: cwd },
   ]
+  const flagSettingsPath = getFlagSettingsPath()
+  if (flagSettingsPath) {
+    const resolvedFlagPath = resolve(flagSettingsPath)
+    entries.push({ file: resolvedFlagPath, root: dirname(resolvedFlagPath) })
+  }
   try {
     const dropInDir = join(managedDir, 'managed-settings.d')
     const names = (await readdir(dropInDir))
@@ -118,17 +127,88 @@ function matchesReadRule(
   }
 }
 
+async function canonicalPath(path: string): Promise<string> {
+  const resolved = resolve(path)
+  try {
+    return await realpath(resolved)
+  } catch {
+    const parent = dirname(resolved)
+    if (parent === resolved) return resolved
+    return join(await canonicalPath(parent), basename(resolved))
+  }
+}
+
+function uniquePaths(paths: string[]): string[] {
+  return [...new Set(paths)]
+}
+
+function assertPermissionDataAllows(
+  data: unknown,
+  sourceRoots: string[],
+  targets: string[],
+  cwdRoots: string[],
+): void {
+  const permissions =
+    data && typeof data === 'object'
+      ? (data as { permissions?: unknown }).permissions
+      : undefined
+  if (!permissions || typeof permissions !== 'object') return
+  const permissionRecord = permissions as Record<string, unknown>
+  for (const behavior of ['deny', 'ask'] as const) {
+    const rules = permissionRecord[behavior]
+    if (!Array.isArray(rules)) continue
+    for (const rule of rules) {
+      if (typeof rule !== 'string') continue
+      const pattern = parseReadRule(rule)
+      if (pattern === null) continue
+      const matched = targets.some(target =>
+        cwdRoots.some(cwd =>
+          sourceRoots.some(sourceRoot =>
+            matchesReadRule(target, pattern, sourceRoot, cwd),
+          ),
+        ),
+      )
+      if (!matched) continue
+      if (behavior === 'deny') {
+        throw new Error(`Path is blocked by a Read deny rule (${rule})`)
+      }
+      throw new Error(`Path requires approval due to a Read ask rule (${rule})`)
+    }
+  }
+}
+
 /**
  * Honors the CLI's file-based Read deny/ask permission rules before writing a
  * screenshot. Project/local/managed rules resolve against the working
- * directory; user rules resolve against the user settings directory.
+ * directory; user rules resolve against the user settings directory; flag
+ * settings rules resolve against the flag settings file's directory. Both the
+ * logical and real paths are checked so a symlinked cwd cannot bypass rules.
  */
-async function assertReadPermissionRulesAllow(
+export async function assertReadPermissionRulesAllow(
   filePath: string,
   cwd: string,
+  additionalPaths: string[] = [],
 ): Promise<void> {
-  const target = resolve(filePath)
-  const entries = await listPermissionSettingsEntries(cwd)
+  const rawCwd = resolve(cwd)
+  const canonicalCwd = await canonicalPath(rawCwd)
+  const rawTarget = resolve(filePath)
+  const canonicalTarget = await canonicalPath(rawTarget)
+  const targetCandidates = [rawTarget, canonicalTarget]
+  for (const extraPath of additionalPaths) {
+    const resolvedExtra = resolve(extraPath)
+    targetCandidates.push(resolvedExtra, await canonicalPath(resolvedExtra))
+  }
+  const aliasTargets: string[] = []
+  for (const target of [...targetCandidates]) {
+    if (isInside(canonicalCwd, target)) {
+      aliasTargets.push(join(rawCwd, relative(canonicalCwd, target)))
+    } else if (isInside(rawCwd, target)) {
+      aliasTargets.push(join(canonicalCwd, relative(rawCwd, target)))
+    }
+  }
+  const targets = uniquePaths([...targetCandidates, ...aliasTargets])
+  const cwdRoots = uniquePaths([rawCwd, canonicalCwd])
+  const entries = await listPermissionSettingsEntries(rawCwd)
   for (const entry of entries) {
     let raw: string
     try {
@@ -142,30 +222,20 @@ async function assertReadPermissionRulesAllow(
     } catch {
       continue
     }
-    const permissions =
-      data && typeof data === 'object'
-        ? (data as { permissions?: unknown }).permissions
-        : undefined
-    if (!permissions || typeof permissions !== 'object') continue
-    const permissionRecord = permissions as Record<string, unknown>
-    for (const behavior of ['deny', 'ask'] as const) {
-      const rules = permissionRecord[behavior]
-      if (!Array.isArray(rules)) continue
-      for (const rule of rules) {
-        if (typeof rule !== 'string') continue
-        const pattern = parseReadRule(rule)
-        if (pattern === null) continue
-        if (!matchesReadRule(target, pattern, entry.root, cwd)) continue
-        if (behavior === 'deny') {
-          throw new Error(
-            `save_path is blocked by a Read deny rule (${rule})`,
-          )
-        }
-        throw new Error(
-          `save_path requires approval due to a Read ask rule (${rule})`,
-        )
-      }
-    }
+    const sourceRoots = uniquePaths([
+      entry.root,
+      await canonicalPath(entry.root),
+    ])
+    assertPermissionDataAllows(data, sourceRoots, targets, cwdRoots)
+  }
+  const inlineFlagSettings = getFlagSettingsInline()
+  if (inlineFlagSettings) {
+    assertPermissionDataAllows(
+      inlineFlagSettings,
+      cwdRoots,
+      targets,
+      cwdRoots,
+    )
   }
 }
 
@@ -189,7 +259,7 @@ export async function resolveSafeScreenshotPath(
   const target = isAbsolute(trimmed)
     ? resolve(trimmed)
     : resolve(cwdResolved, trimmed)
-  if (!isInside(cwdResolved, target)) {
+  if (!isInside(cwdResolved, target) && !isInside(cwdReal, target)) {
     throw new Error('save_path must be inside the working directory')
   }
 
@@ -259,6 +329,17 @@ export async function resolveSafeScreenshotPath(
   return finalTarget
 }
 
+export async function saveSafeOutputFile(
+  bytes: Buffer,
+  savePath: string,
+  cwd: string = process.cwd(),
+): Promise<{ path: string; bytes: number }> {
+  if (bytes.length === 0) throw new Error('Output file is empty')
+  const target = await resolveSafeScreenshotPath(savePath, cwd)
+  await writeFile(target, bytes, { mode: 0o600 })
+  return { path: target, bytes: bytes.length }
+}
+
 export async function saveScreenshotContent(
   content: ToolContent[] | undefined,
   savePath: string,
@@ -274,7 +355,5 @@ export async function saveScreenshotContent(
   if (bytes.length === 0) {
     throw new Error('Screenshot image is empty')
   }
-  const target = await resolveSafeScreenshotPath(savePath, cwd)
-  await writeFile(target, bytes, { mode: 0o600 })
-  return { path: target, bytes: bytes.length }
+  return saveSafeOutputFile(bytes, savePath, cwd)
 }

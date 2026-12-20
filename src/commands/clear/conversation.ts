@@ -33,6 +33,7 @@ import {
 } from '../../utils/hooks.js'
 import { logError } from '../../utils/log.js'
 import { clearAllPlanSlugs } from '../../utils/plans.js'
+import { sendOpenClaudeInChromeSessionReset } from '../../utils/openClaudeInChrome/sessionReset.js'
 import { resetReplModeToSessionEligibility } from '../../tools/REPLTool/constants.js'
 import { setCwd } from '../../utils/Shell.js'
 import { processSessionStartHooks } from '../../utils/sessionStart.js'
@@ -82,6 +83,14 @@ export async function clearConversation({
     })
   } finally {
     cleanup()
+  }
+
+  // Let a connected OpenClaude in Chrome extension clean up session-owned tabs
+  // and its tab group when the conversation is reset.
+  try {
+    await sendOpenClaudeInChromeSessionReset()
+  } catch (error) {
+    logError(error)
   }
 
   // Signal to inference that this conversation's cache can be evicted.

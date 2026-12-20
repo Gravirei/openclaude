@@ -6,6 +6,8 @@ import { Box, Text } from '../../ink.js';
 import { useAppState } from '../../state/AppState.js';
 import { openBrowser } from '../../utils/browser.js';
 import { OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME, openInChrome } from '../../utils/openClaudeInChrome/common.js';
+import { listConnectedBrowsers, selectConnectedBrowser } from '../../utils/openClaudeInChrome/browsers.js';
+import type { BrowserInfo } from '../../utils/openClaudeInChrome/browser/types.js';
 import { isChromeExtensionInstalled } from '../../utils/openClaudeInChrome/setup.js';
 import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js';
 import { env } from '../../utils/env.js';
@@ -20,6 +22,7 @@ type Props = {
   configEnabled: boolean | undefined;
   isClaudeAISubscriber: boolean;
   isWSL: boolean;
+  browsers?: BrowserInfo[];
 };
 function OpenClaudeInChromeMenu(t0) {
   const $ = _c(41);
@@ -28,7 +31,8 @@ function OpenClaudeInChromeMenu(t0) {
     isExtensionInstalled: installed,
     configEnabled,
     isClaudeAISubscriber,
-    isWSL
+    isWSL,
+    browsers = []
   } = t0;
   const mcpClients = useAppState(_temp);
   const [selectKey, setSelectKey] = useState(0);
@@ -185,6 +189,17 @@ function OpenClaudeInChromeMenu(t0) {
   } else {
     options = $[8];
   }
+  const browserOptions = browsers.map(browser => ({
+    label: <Text>Browser: {browser.browser} ({browser.deviceId.slice(0, 8)}){browser.selected ? " ✓" : ""}</Text>,
+    value: `browser:${browser.deviceId}`
+  }));
+  const handleActionWithBrowsers = action => {
+    if (typeof action === "string" && action.startsWith("browser:")) {
+      void selectConnectedBrowser(action.slice(8)).then(() => onDone()).catch(() => {});
+      return;
+    }
+    handleAction(action);
+  };
   const isDisabled = isWSL || true && !isClaudeAISubscriber;
   let t5;
   if ($[18] !== onDone) {
@@ -219,7 +234,7 @@ function OpenClaudeInChromeMenu(t0) {
   }
   let t9;
   if ($[25] !== handleAction || $[26] !== isConnected || $[27] !== isDisabled || $[28] !== isExtensionInstalled || $[29] !== options || $[30] !== selectKey || $[31] !== showInstallHint) {
-    t9 = !isDisabled && <>{!isHomespace && <Box flexDirection="column"><Text>Status:{" "}{isConnected ? <Text color="success">Enabled</Text> : <Text color="inactive">Disabled</Text>}</Text><Text>Extension:{" "}{isExtensionInstalled ? <Text color="success">Installed</Text> : <Text color="warning">Not detected</Text>}</Text></Box>}<Select key={selectKey} options={options} onChange={handleAction} hideIndexes={true} />{showInstallHint && <Text color="warning">Once installed, select {"\"Reconnect extension\""} to connect.</Text>}<Text><Text dimColor={true}>Usage: </Text><Text>openclaude --chrome</Text><Text dimColor={true}> or </Text><Text>openclaude --no-chrome</Text></Text><Text dimColor={true}>Site-level permissions are inherited from the Chrome extension. Manage permissions in the Chrome extension settings to control which sites Claude can browse, click, and type on.</Text></>;
+    t9 = !isDisabled && <>{!isHomespace && <Box flexDirection="column"><Text>Status:{" "}{isConnected ? <Text color="success">Enabled</Text> : <Text color="inactive">Disabled</Text>}</Text><Text>Extension:{" "}{isExtensionInstalled ? <Text color="success">Installed</Text> : <Text color="warning">Not detected</Text>}</Text></Box>}<Select key={selectKey} options={[...options, ...browserOptions]} onChange={handleActionWithBrowsers} hideIndexes={true} />{showInstallHint && <Text color="warning">Once installed, select {"\"Reconnect extension\""} to connect.</Text>}<Text><Text dimColor={true}>Usage: </Text><Text>openclaude --chrome</Text><Text dimColor={true}> or </Text><Text>openclaude --no-chrome</Text></Text><Text dimColor={true}>Site-level permissions are inherited from the Chrome extension. Manage permissions in the Chrome extension settings to control which sites Claude can browse, click, and type on.</Text></>;
     $[25] = handleAction;
     $[26] = isConnected;
     $[27] = isDisabled;
@@ -279,5 +294,6 @@ export const call = async function (onDone: (result?: string) => void): Promise<
   const config = getGlobalConfig();
   const isSubscriber = true;
   const isWSL = env.isWslEnvironment();
-  return <OpenClaudeInChromeMenu onDone={onDone} isExtensionInstalled={isExtensionInstalled} configEnabled={config.openClaudeInChromeDefaultEnabled} isClaudeAISubscriber={isSubscriber} isWSL={isWSL} />;
+  const browsers = await listConnectedBrowsers().catch(() => []);
+  return <OpenClaudeInChromeMenu onDone={onDone} isExtensionInstalled={isExtensionInstalled} configEnabled={config.openClaudeInChromeDefaultEnabled} isClaudeAISubscriber={isSubscriber} isWSL={isWSL} browsers={browsers} />;
 };

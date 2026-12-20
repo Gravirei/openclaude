@@ -239,6 +239,23 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
       expect(replayed.type).toBe('identity')
       expect(replayed.deviceId).toBe('dev-1')
       secondSocket.destroy()
+      await new Promise(resolve => setTimeout(resolve, 50))
+      socket.write(
+        encodeFrame({ requestId: 43, method: 'get_page_text', params: {} }),
+      )
+      let nextFrame: Record<string, unknown>
+      do {
+        nextFrame = (await chromeReader.next()) as Record<string, unknown>
+      } while (nextFrame.type === 'mcp_connected')
+      expect(nextFrame.type).toBe('tool_request')
+      expect(nextFrame.requestId).toBe(43)
+
+      socket.destroy()
+      let disconnected: Record<string, unknown>
+      do {
+        disconnected = (await chromeReader.next()) as Record<string, unknown>
+      } while (disconnected.type !== 'mcp_disconnected')
+      expect(disconnected.type).toBe('mcp_disconnected')
     },
     15_000,
   )

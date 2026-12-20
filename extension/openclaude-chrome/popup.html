@@ -8,11 +8,13 @@
       textarea { width: 100%; height: 70px; box-sizing: border-box; }
       button { margin-top: 8px; padding: 6px 10px; cursor: pointer; }
       #status { margin-top: 8px; color: #555; }
+      #plan { margin-top: 8px; white-space: pre-wrap; max-height: 120px; overflow: auto; color: #333; font-size: 12px; }
     </style>
   </head>
   <body>
     <strong>OpenClaude in Chrome</strong>
     <p id="status">Checking connection…</p>
+    <p id="plan"></p>
     <textarea id="prompt" placeholder="Send a prompt to the OpenClaude session"></textarea>
     <button id="send">Send prompt</button>
     <button id="options">Site permissions</button>

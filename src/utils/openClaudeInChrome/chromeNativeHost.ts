@@ -546,12 +546,16 @@ class ChromeNativeHost {
       )
       this.mcpClients.delete(clientId)
 
-      // Notify Chrome of disconnection
-      sendChromeMessage(
-        jsonStringify({
-          type: 'mcp_disconnected',
-        }),
-      )
+      // Only notify Chrome when the last MCP client disconnects. Transient
+      // probe connections (for example the /chrome browser picker or /clear
+      // session-reset socket) must not tear down a live session's state.
+      if (this.mcpClients.size === 0) {
+        sendChromeMessage(
+          jsonStringify({
+            type: 'mcp_disconnected',
+          }),
+        )
+      }
     })
   }
 }

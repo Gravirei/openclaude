@@ -163,6 +163,66 @@ describe('screenshot save path safety', () => {
     }
   })
 
+  test('handles symlinked working directories across repeated resolutions', async () => {
+    const realCwd = makeCwd()
+    const linkParent = mkdtempSync(join(tmpdir(), 'openclaude-shot-link-'))
+    const linkCwd = join(linkParent, 'cwd-link')
+    symlinkSync(realCwd, linkCwd)
+    try {
+      const first = await resolveSafeScreenshotPath('out.gif', linkCwd)
+      expect(first.startsWith(realCwd)).toBe(true)
+      const saved = await saveScreenshotContent(
+        [
+          {
+            type: 'image',
+            data: Buffer.from('gif-bytes').toString('base64'),
+            mimeType: 'image/gif',
+          },
+        ],
+        first,
+        linkCwd,
+      )
+      expect(saved.path).toBe(first)
+      expect(readFileSync(first).toString()).toBe('gif-bytes')
+    } finally {
+      rmSync(linkParent, { recursive: true, force: true })
+    }
+  })
+
+  test('enforces logical-path Read rules on already-resolved saves under a symlinked cwd', async () => {
+    const realCwd = makeCwd()
+    const linkParent = mkdtempSync(join(tmpdir(), 'openclaude-shot-logl-'))
+    const linkCwd = join(linkParent, 'cwd-link')
+    symlinkSync(realCwd, linkCwd)
+    try {
+      const resolved = await resolveSafeScreenshotPath('double/out.png', linkCwd)
+      mkdirSync(join(realCwd, '.openclaude'), { recursive: true })
+      writeFileSync(
+        join(realCwd, '.openclaude', 'settings.json'),
+        JSON.stringify({
+          permissions: {
+            deny: [`Read(//${join(linkCwd.slice(1), 'double', '**')})`],
+          },
+        }),
+      )
+      await expect(
+        saveScreenshotContent(
+          [
+            {
+              type: 'image',
+              data: Buffer.from('png').toString('base64'),
+              mimeType: 'image/png',
+            },
+          ],
+          resolved,
+          linkCwd,
+        ),
+      ).rejects.toThrow('Read deny rule')
+    } finally {
+      rmSync(linkParent, { recursive: true, force: true })
+    }
+  })
+
   test('writes decoded screenshot bytes and rejects missing images', async () => {
     const cwd = makeCwd()
     const bytes = Buffer.from('png-bytes')

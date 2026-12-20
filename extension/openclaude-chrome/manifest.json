@@ -10,7 +10,8 @@
     "activeTab",
     "scripting",
     "storage",
-    "debugger"
+    "debugger",
+    "tabGroups"
   ],
   "host_permissions": [
     "<all_urls>"

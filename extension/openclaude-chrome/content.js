@@ -168,8 +168,118 @@
     return `${action} on ${target.tagName.toLowerCase()}`
   }
 
+  async function formInput(params) {
+    const updates = []
+    if (Array.isArray(params.fields) && params.fields.length > 0) {
+      for (const field of params.fields) {
+        if (!field || typeof field.ref !== 'string' || field.value === undefined) {
+          throw new Error('Each form_input field requires ref and value')
+        }
+        updates.push({
+          ref: field.ref,
+          value: field.value,
+          mode: field.mode || params.mode || 'replace',
+          confirmed: Boolean(field.confirm_sensitive ?? params.confirm_sensitive),
+        })
+      }
+    } else if (typeof params.ref === 'string' && params.value !== undefined) {
+      updates.push({
+        ref: params.ref,
+        value: params.value,
+        mode: params.mode || 'replace',
+        confirmed: Boolean(params.confirm_sensitive),
+      })
+    } else {
+      throw new Error('form_input requires ref+value or fields')
+    }
+    const fullAccess = params.permissionMode === 'skip_all_permission_checks'
+    for (const update of updates) {
+      const el = resolveTarget({ ref: update.ref })
+      if (el.disabled || el.readOnly) throw new Error('Element is disabled or read-only')
+      const style = getComputedStyle(el)
+      const rect = el.getBoundingClientRect()
+      if (el.type !== 'hidden' && (style.display === 'none' || style.visibility === 'hidden' || (rect.width === 0 && rect.height === 0))) {
+        throw new Error('Element is not visible')
+      }
+      const autocomplete = String(el.getAttribute('autocomplete') || '').toLowerCase()
+      const type = String(el.type || '').toLowerCase()
+      const hints = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder')].filter(Boolean).join(' ').toLowerCase()
+      const sensitive = type === 'password' || /(one-time-code|cc-number|cc-csc|cc-exp|current-password|new-password)/.test(autocomplete) || /(otp|one-time|password|passcode|credit.?card|cvv|cvc)/.test(hints)
+      if (sensitive) {
+        if (fullAccess) throw new Error('Sensitive fields require explicit confirmation and cannot be filled in full access mode')
+        if (!update.confirmed) throw new Error('Sensitive field requires explicit confirmation')
+      }
+      const fire = () => {
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+        el.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+      const setValue = (proto, prop, next) => {
+        const descriptor = Object.getOwnPropertyDescriptor(proto, prop)
+        if (descriptor && descriptor.set) descriptor.set.call(el, next)
+        else el[prop] = next
+      }
+      if (el instanceof HTMLInputElement) {
+        if (type === 'file') throw new Error('Use file_upload for file inputs')
+        if (type === 'checkbox' || type === 'radio') {
+          let next = update.value
+          if (typeof next !== 'boolean') {
+            if (next === 'true') next = true
+            else if (next === 'false') next = false
+            else throw new Error('Checkbox/radio value must be boolean')
+          }
+          setValue(HTMLInputElement.prototype, 'checked', next)
+        } else {
+          const text = update.mode === 'append' ? String(el.value || '') + String(update.value) : String(update.value)
+          setValue(HTMLInputElement.prototype, 'value', text)
+          if (type === 'number' || type === 'range') {
+            if (text !== '' && Number(el.value) !== Number(text)) {
+              throw new Error('Value is not valid for this input')
+            }
+          } else if (
+            el.value !== text &&
+            type !== 'email' &&
+            type !== 'url' &&
+            type !== 'search' &&
+            type !== 'tel'
+          ) {
+            throw new Error('Value is not valid for this input')
+          }
+          if (el.validity && el.validity.badInput) throw new Error('Value is not valid for this input')
+        }
+      } else if (el instanceof HTMLTextAreaElement) {
+        const text = update.mode === 'append' ? String(el.value || '') + String(update.value) : String(update.value)
+        setValue(HTMLTextAreaElement.prototype, 'value', text)
+      } else if (el instanceof HTMLSelectElement) {
+        if (Array.isArray(update.value)) {
+          if (!el.multiple) throw new Error('Multiple values require a multiple select')
+          const wanted = new Set(update.value.map(item => String(item)))
+          for (const option of el.options) {
+            const descriptor = Object.getOwnPropertyDescriptor(HTMLOptionElement.prototype, 'selected')
+            if (descriptor && descriptor.set) descriptor.set.call(option, wanted.has(option.value))
+            else option.selected = wanted.has(option.value)
+          }
+          const selected = Array.from(el.selectedOptions).map(option => option.value)
+          if (selected.length !== wanted.size) throw new Error('One or more select values were not found')
+        } else {
+          const text = String(update.value)
+          setValue(HTMLSelectElement.prototype, 'value', text)
+          if (el.value !== text) throw new Error('Select value was not found')
+        }
+      } else if (el instanceof HTMLElement && (el.isContentEditable || el.getAttribute('contenteditable') === 'true' || el.getAttribute('contenteditable') === '')) {
+        const text = String(update.value)
+        el.textContent = update.mode === 'append' ? String(el.textContent || '') + text : text
+      } else {
+        throw new Error('Unsupported element for form_input')
+      }
+      fire()
+    }
+    return `Filled ${updates.length} field${updates.length === 1 ? '' : 's'}`
+  }
+
   async function handle(method, params = {}) {
     switch (method) {
+      case 'form_input':
+        return formInput(params)
       case 'read_page':
         return snapshot()
       case 'get_page_text':

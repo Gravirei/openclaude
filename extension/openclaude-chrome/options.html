@@ -13,6 +13,8 @@
       button { cursor: pointer; padding: 6px 12px; }
       .warn { color: #9a6700; }
       #status { color: #555; min-height: 20px; }
+      textarea { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; margin-top: 8px; }
+      #shortcuts .shortcut-meta { color: #555; font-size: 12px; margin-left: 6px; }
     </style>
   </head>
   <body>
@@ -37,6 +39,17 @@
       <button id="addAction">Allow actions on this origin</button>
     </div>
     <ul id="actionOrigins"></ul>
+    <h2>Shortcuts</h2>
+    <p>
+      Saved browser shortcuts are stored in the extension and replayed by
+      shortcuts_execute. Edit the JSON array below (max 25 steps per shortcut)
+      to add, edit, or import shortcuts.
+    </p>
+    <ul id="shortcuts"></ul>
+    <textarea id="shortcutsJson" rows="8" placeholder='[{"id":"example","name":"Example","description":"","steps":[{"tool":"read_page","input":{}}]}]'></textarea>
+    <div class="row">
+      <button id="saveShortcuts">Save shortcuts</button>
+    </div>
     <p id="status" class="warn"></p>
     <script src="options.js"></script>
   </body>

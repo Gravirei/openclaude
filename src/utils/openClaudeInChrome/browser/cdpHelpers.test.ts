@@ -916,6 +916,145 @@ describe('CdpManager with a fake debugger', () => {
     ).toBe('(no network requests recorded)')
   })
 
+  test('form_input sets values through the page function and guards sensitive fields', async () => {
+    const { fake, manager } = setup()
+    await manager.handlePageTool(1, 'read_page', {})
+    const calls: Array<Record<string, unknown>> = []
+    fake.handlers.set('DOM.resolveNode', params => ({
+      object: { objectId: `obj-${params?.backendNodeId}` },
+    }))
+    fake.handlers.set('Runtime.callFunctionOn', params => {
+      calls.push(params ?? {})
+      return { result: { value: { ok: true, kind: 'textbox' } } }
+    })
+    expect(
+      await manager.handlePageTool(1, 'form_input', {
+        ref: 'e2',
+        value: 'hello',
+        mode: 'append',
+      }),
+    ).toBe('Filled 1 field')
+    expect(calls[0].objectId).toBe('obj-103')
+    expect(calls[0].arguments).toEqual([
+      { value: 'hello' },
+      { value: 'append' },
+      { value: false },
+      { value: false },
+    ])
+    expect(String(calls[0].functionDeclaration)).toContain(
+      'Sensitive fields require explicit confirmation',
+    )
+
+    await manager.handlePageTool(1, 'form_input', {
+      ref: 'e2',
+      value: 'confirmed',
+      confirm_sensitive: true,
+      permissionMode: 'skip_all_permission_checks',
+    })
+    expect(calls[1].arguments).toEqual([
+      { value: 'confirmed' },
+      { value: 'replace' },
+      { value: true },
+      { value: true },
+    ])
+
+    await manager.handlePageTool(1, 'form_input', {
+      fields: [
+        { ref: 'e1', value: true },
+        { ref: 'e2', value: ['a', 'b'] },
+      ],
+    })
+    expect(calls).toHaveLength(4)
+    expect(calls[2].objectId).toBe('obj-101')
+    expect(calls[3].objectId).toBe('obj-103')
+
+    fake.handlers.set('Runtime.callFunctionOn', () => ({
+      exceptionDetails: {
+        text: 'Error: Sensitive field requires explicit confirmation',
+      },
+    }))
+    await expect(
+      manager.handlePageTool(1, 'form_input', {
+        ref: 'e2',
+        value: 'secret-value',
+      }),
+    ).rejects.toThrow('Sensitive field requires explicit confirmation')
+  })
+
+  test('uploadFiles resolves refs, targets active inputs, and falls back on attach failure', async () => {
+    const { fake, manager } = setup()
+    await manager.handlePageTool(1, 'read_page', {})
+    fake.handlers.set('DOM.resolveNode', params => ({
+      object: { objectId: `obj-${params?.backendNodeId}` },
+    }))
+    let captured: Record<string, unknown> | undefined
+    fake.handlers.set('Runtime.callFunctionOn', params => {
+      captured = params
+      return { result: { value: { ok: true, files: 1 } } }
+    })
+    const result = await manager.uploadFiles(
+      1,
+      { ref: 'e2' },
+      [{ name: 'a.txt', mimeType: 'text/plain', dataBase64: 'aGVsbG8=' }],
+    )
+    expect(result?.content?.[0]?.text).toContain('Uploaded 1 file(s) to the page')
+    expect(captured?.objectId).toBe('obj-103')
+    expect(captured?.arguments).toEqual([
+      {
+        value: [
+          {
+            name: 'a.txt',
+            mimeType: 'text/plain',
+            dataBase64: 'aGVsbG8=',
+          },
+        ],
+      },
+    ])
+    expect(String(captured?.functionDeclaration)).toContain('DataTransfer')
+
+    fake.handlers.set('Runtime.evaluate', params => {
+      if (params?.expression === 'window.__openclaudeUploadTarget') {
+        return { result: { objectId: 'obj-active' } }
+      }
+      return { result: { value: true } }
+    })
+    await manager.uploadFiles(
+      1,
+      {},
+      [{ name: 'b.txt', mimeType: 'text/plain', dataBase64: 'Yg==' }],
+    )
+    expect(captured?.objectId).toBe('obj-active')
+
+    const failing = setup({ attachFails: true })
+    expect(
+      await failing.manager.uploadFiles(1, { ref: 'e1' }, [
+        { name: 'a.txt', mimeType: 'text/plain', dataBase64: 'YQ==' },
+      ]),
+    ).toBeNull()
+  })
+
+  test('captureGifFrame scales to the requested dimension as jpeg', async () => {
+    const { fake, manager } = setup()
+    let captureParams: Record<string, unknown> | undefined
+    fake.handlers.set('Page.captureScreenshot', params => {
+      captureParams = params
+      return { data: 'ZmFrZS1naWY=' }
+    })
+    const frame = await manager.captureGifFrame(1, {
+      maxDimension: 400,
+      quality: 60,
+    })
+    expect(frame).toEqual({
+      data: 'ZmFrZS1naWY=',
+      mimeType: 'image/jpeg',
+      width: 400,
+      height: 300,
+    })
+    expect(captureParams?.format).toBe('jpeg')
+    expect(captureParams?.quality).toBe(60)
+    expect(captureParams?.clip).toMatchObject({ scale: 0.5 })
+  })
+
   test('waits for load events, detaches on cleanup, and clears on detach events', async () => {
     const { fake, manager } = setup()
     const wait = await manager.prepareLoadWait(1, 1000)

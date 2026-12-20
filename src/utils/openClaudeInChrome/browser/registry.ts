@@ -183,6 +183,14 @@ export class BrowserRegistry {
     return active.client.call(method, params, timeoutMs)
   }
 
+  async uploadBlob(
+    options: Parameters<BrowserBridgeClient['uploadBlob']>[0],
+  ): Promise<Awaited<ReturnType<BrowserBridgeClient['uploadBlob']>>> {
+    const entries = await this.refreshClients()
+    const active = this.chooseActive(entries)
+    return active.client.uploadBlob(options)
+  }
+
   close(): void {
     for (const entry of this.clients.values()) {
       entry.client.close()

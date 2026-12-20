@@ -1,15 +1,32 @@
 // MV3 service worker: native messaging bridge + tool dispatcher.
 
 import { CdpManager } from './cdp.js'
+import {
+  encodeGif,
+  MAX_GIF_DURATION_MS,
+  MAX_GIF_FRAMES,
+  MAX_GIF_MEMORY_BYTES,
+} from './gif.js'
+import {
+  formatShortcutList,
+  MAX_BATCH_CALLS,
+  MAX_SHORTCUT_STEPS,
+  normalizeShortcuts,
+  replaySteps,
+} from './steps.js'
 
 const NATIVE_HOST = 'com.openclaude.browser_extension'
 const PROTOCOL_VERSION = 2
 const MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 const MAX_UPLOAD_CHUNK_SIZE = 512 * 1024
 const MAX_SCREENSHOT_BASE64 = 850_000
+const DOWNLOAD_CHUNK_SIZE = 512 * 1024
 const PENDING_UPLOAD_TTL_MS = 2 * 60 * 1000
 const MAX_COMPLETED_UPLOADS = 5
 const COMPLETED_UPLOAD_TTL_MS = 10 * 60 * 1000
+const MAX_COMPLETED_DOWNLOADS = 5
+const COMPLETED_DOWNLOAD_TTL_MS = 10 * 60 * 1000
+const SHORTCUT_STORAGE_KEY = 'openClaudeShortcuts'
 const PAGE_TOOLS = new Set([
   'read_page',
   'get_page_text',
@@ -18,6 +35,8 @@ const PAGE_TOOLS = new Set([
   'javascript_tool',
   'read_console_messages',
   'read_network_requests',
+  'form_input',
+  'file_upload',
 ])
 
 let nativePort = null
@@ -27,6 +46,12 @@ let requestCounter = 0
 let permissionMode = 'ask'
 const pendingUploads = new Map()
 const completedUploads = new Map()
+const completedDownloads = new Map()
+const gifRecordings = new Map()
+const activeGifByTab = new Map()
+let sessionTabGroupId = null
+let ownedTabs = new Set()
+let sessionStateLoaded = false
 
 function log(...args) {
   console.log('[OpenClaude in Chrome]', ...args)
@@ -147,8 +172,31 @@ function pruneCompletedUploads() {
   }
 }
 
+function pruneCompletedDownloads() {
+  const now = Date.now()
+  for (const [id, entry] of completedDownloads) {
+    if (now - entry.createdAt > COMPLETED_DOWNLOAD_TTL_MS) {
+      completedDownloads.delete(id)
+    }
+  }
+  while (completedDownloads.size > MAX_COMPLETED_DOWNLOADS) {
+    const oldest = completedDownloads.keys().next().value
+    if (!oldest) break
+    completedDownloads.delete(oldest)
+  }
+}
+
 function sendUploadResult(uploadId, result) {
   nativePort?.postMessage({ type: 'upload_result', uploadId, ...result })
+}
+
+function clearDownloadState() {
+  completedDownloads.clear()
+}
+
+function clearGifState() {
+  gifRecordings.clear()
+  activeGifByTab.clear()
 }
 
 function clearUploadState() {
@@ -299,6 +347,610 @@ async function handleUploadComplete(message) {
   })
 }
 
+async function loadSessionState() {
+  if (sessionStateLoaded) return
+  sessionStateLoaded = true
+  try {
+    const stored = await chrome.storage.session?.get?.({
+      openClaudeTabGroupId: null,
+      openClaudeOwnedTabs: [],
+    })
+    if (stored) {
+      sessionTabGroupId = stored.openClaudeTabGroupId ?? null
+      ownedTabs = new Set(
+        Array.isArray(stored.openClaudeOwnedTabs) ? stored.openClaudeOwnedTabs : [],
+      )
+    }
+  } catch {
+    // storage.session may be unavailable in older/custom builds.
+  }
+}
+
+async function saveSessionState() {
+  try {
+    await chrome.storage.session?.set?.({
+      openClaudeTabGroupId: sessionTabGroupId,
+      openClaudeOwnedTabs: [...ownedTabs],
+    })
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+async function trackOwnedTab(tabId) {
+  await loadSessionState()
+  ownedTabs.add(tabId)
+  if (chrome.tabs?.group && chrome.tabGroups) {
+    try {
+      let groupId = sessionTabGroupId
+      if (groupId != null) {
+        try {
+          await chrome.tabGroups.get(groupId)
+        } catch {
+          groupId = null
+          sessionTabGroupId = null
+        }
+      }
+      groupId = await chrome.tabs.group(
+        groupId != null ? { tabIds: [tabId], groupId } : { tabIds: [tabId] },
+      )
+      if (groupId != null) {
+        sessionTabGroupId = groupId
+        await chrome.tabGroups
+          .update(groupId, { title: 'OpenClaude', color: 'blue' })
+          .catch(() => {})
+      }
+    } catch (error) {
+      log('failed to add tab to session group:', String(error?.message || error))
+    }
+  }
+  await saveSessionState()
+}
+
+async function sessionGroupTabIds() {
+  await loadSessionState()
+  if (sessionTabGroupId == null) return []
+  try {
+    const tabs = await chrome.tabs.query({})
+    return tabs
+      .filter(tab => tab.groupId === sessionTabGroupId)
+      .map(tab => tab.id)
+      .filter(id => typeof id === 'number')
+  } catch {
+    return []
+  }
+}
+
+async function cleanupEmptyGroup() {
+  if (sessionTabGroupId == null) return
+  const ids = await sessionGroupTabIds()
+  if (ids.length === 0) sessionTabGroupId = null
+}
+
+async function closeEmptyOwnedTabs() {
+  await loadSessionState()
+  for (const tabId of [...ownedTabs]) {
+    try {
+      const tab = await chrome.tabs.get(tabId)
+      const url = tab.url || tab.pendingUrl || ''
+      const isEmpty =
+        !url || url === 'about:blank' || url.startsWith('chrome://newtab')
+      if (!isEmpty) continue
+      await chrome.tabs.remove(tabId).catch(() => {})
+      ownedTabs.delete(tabId)
+    } catch {
+      ownedTabs.delete(tabId)
+    }
+  }
+  await cleanupEmptyGroup()
+  await saveSessionState()
+}
+
+async function closeAllOwnedTabs() {
+  await loadSessionState()
+  const ids = [...ownedTabs]
+  ownedTabs.clear()
+  for (const tabId of ids) {
+    await chrome.tabs.remove(tabId).catch(() => {})
+  }
+  await cleanupEmptyGroup()
+  await saveSessionState()
+}
+
+async function loadShortcuts() {
+  try {
+    const stored = await chrome.storage.local.get({
+      [SHORTCUT_STORAGE_KEY]: [],
+    })
+    return normalizeShortcuts(stored[SHORTCUT_STORAGE_KEY])
+  } catch {
+    return []
+  }
+}
+
+async function loadPlans() {
+  try {
+    const stored = await chrome.storage.session?.get?.({
+      openClaudePlans: {},
+    })
+    return stored?.openClaudePlans &&
+      typeof stored.openClaudePlans === 'object' &&
+      !Array.isArray(stored.openClaudePlans)
+      ? stored.openClaudePlans
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+async function savePlans(plans) {
+  try {
+    await chrome.storage.session?.set?.({ openClaudePlans: plans })
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+async function clearSessionPlans() {
+  try {
+    await chrome.storage.session?.set?.({ openClaudePlans: {} })
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+async function decodeImageToRgba(dataBase64, mimeType) {
+  if (
+    typeof createImageBitmap !== 'function' ||
+    typeof OffscreenCanvas !== 'function'
+  ) {
+    throw new Error('GIF frame decoding is not available in this browser')
+  }
+  const bytes = base64ToBytes(dataBase64)
+  const bitmap = await createImageBitmap(
+    new Blob([bytes], { type: mimeType || 'image/jpeg' }),
+  )
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('GIF frame canvas is unavailable')
+  context.drawImage(bitmap, 0, 0)
+  const imageData = context.getImageData(0, 0, bitmap.width, bitmap.height)
+  const frame = {
+    width: bitmap.width,
+    height: bitmap.height,
+    data: new Uint8ClampedArray(imageData.data),
+  }
+  bitmap.close?.()
+  return frame
+}
+
+function appendGifFrame(recording, frame) {
+  if (recording.frames.length >= MAX_GIF_FRAMES) {
+    throw new Error(`GIF recording exceeds ${MAX_GIF_FRAMES} frames`)
+  }
+  if (Date.now() - recording.startedAt > MAX_GIF_DURATION_MS) {
+    throw new Error('GIF recording exceeds the 60 second limit')
+  }
+  const frameBytes = frame.width * frame.height * 4
+  if (recording.totalBytes + frameBytes > MAX_GIF_MEMORY_BYTES) {
+    throw new Error('GIF recording memory limit reached')
+  }
+  if (
+    recording.frames.length > 0 &&
+    (recording.frames[0].width !== frame.width ||
+      recording.frames[0].height !== frame.height)
+  ) {
+    throw new Error('GIF frame dimensions changed during recording')
+  }
+  recording.frames.push(frame)
+  recording.totalBytes += frameBytes
+}
+
+function gifCaptureOptions(recording, overrides = {}) {
+  return {
+    format:
+      overrides.format === 'png' || overrides.format === 'jpeg'
+        ? overrides.format
+        : recording.format,
+    quality: overrides.quality ?? recording.quality,
+    maxDimension: overrides.max_dimension ?? recording.maxDimension,
+  }
+}
+
+function findRecording(params) {
+  if (params.recording_id || params.recordingId) {
+    const recording =
+      gifRecordings.get(String(params.recording_id || params.recordingId)) ||
+      null
+    if (
+      recording &&
+      params.tabId != null &&
+      recording.tabId !== Number(params.tabId)
+    ) {
+      return null
+    }
+    return recording
+  }
+  if (params.tabId != null) {
+    const tabId = Number(params.tabId)
+    const id = activeGifByTab.get(tabId)
+    if (id && gifRecordings.has(id)) return gifRecordings.get(id)
+    let latest = null
+    for (const recording of gifRecordings.values()) {
+      if (recording.tabId !== tabId) continue
+      if (!latest || recording.startedAt >= latest.startedAt) latest = recording
+    }
+    return latest
+  }
+  let latest = null
+  for (const recording of gifRecordings.values()) {
+    if (!latest || recording.startedAt >= latest.startedAt) latest = recording
+  }
+  return latest
+}
+
+async function handleGifCreator(params) {
+  const action = params.action
+  if (action === 'start') {
+    const tab = await resolveTab(params)
+    if (!(await allowedFor(tab))) throw permissionError(tab)
+    await assertActionAllowed(
+      originFromUrl(tab.url),
+      params.permissionMode || permissionMode,
+    )
+    const id = String(params.recording_id || params.recordingId || `gif-${Date.now()}`)
+    if (gifRecordings.has(id)) {
+      throw new Error(`GIF recording already exists: ${id}`)
+    }
+    const requestedDelay = Number(params.frame_delay_ms ?? params.delay_ms)
+    const recording = {
+      id,
+      tabId: tab.id,
+      name: params.name || 'recording.gif',
+      label: params.label || '',
+      format: params.format === 'png' ? 'png' : 'jpeg',
+      quality: params.quality,
+      maxDimension: params.max_dimension,
+      frameDelayMs:
+        Number.isFinite(requestedDelay) && requestedDelay > 0
+          ? Math.round(requestedDelay)
+          : undefined,
+      frames: [],
+      startedAt: Date.now(),
+      stopped: false,
+      totalBytes: 0,
+    }
+    const shot = await cdp.captureGifFrame(tab.id, gifCaptureOptions(recording))
+    appendGifFrame(recording, await decodeImageToRgba(shot.data, shot.mimeType))
+    gifRecordings.set(id, recording)
+    activeGifByTab.set(tab.id, id)
+    return `GIF recording ${id} started for tab ${tab.id} (1 frame)`
+  }
+  if (action === 'add_frame') {
+    const recording = findRecording(params)
+    if (!recording) {
+      throw new Error('No active GIF recording; call gif_creator with action "start" first')
+    }
+    if (recording.stopped) {
+      throw new Error(`GIF recording ${recording.id} is stopped`)
+    }
+    const tab = await chrome.tabs.get(recording.tabId)
+    if (!(await allowedFor(tab))) throw permissionError(tab)
+    await assertActionAllowed(
+      originFromUrl(tab.url),
+      params.permissionMode || permissionMode,
+    )
+    const shot = await cdp.captureGifFrame(
+      recording.tabId,
+      gifCaptureOptions(recording, params),
+    )
+    appendGifFrame(recording, await decodeImageToRgba(shot.data, shot.mimeType))
+    return `Added frame ${recording.frames.length} to GIF recording ${recording.id}`
+  }
+  if (action === 'stop') {
+    const recording = findRecording(params)
+    if (!recording) throw new Error('No active GIF recording')
+    recording.stopped = true
+    if (activeGifByTab.get(recording.tabId) === recording.id) {
+      activeGifByTab.delete(recording.tabId)
+    }
+    return `Stopped GIF recording ${recording.id} with ${recording.frames.length} frames`
+  }
+  if (action === 'export') {
+    const recording = findRecording(params)
+    if (!recording) throw new Error('No GIF recording to export')
+    if (recording.frames.length === 0) throw new Error('GIF recording has no frames')
+    recording.stopped = true
+    const bytes = encodeGif(recording.frames, {
+      delayMs:
+        Number(params.frame_delay_ms ?? params.delay_ms ?? recording.frameDelayMs ?? 500) ||
+        500,
+    })
+    const downloadId = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    pruneCompletedDownloads()
+    const name = params.name || recording.name || 'recording.gif'
+    completedDownloads.set(downloadId, {
+      bytes,
+      name,
+      mimeType: 'image/gif',
+      createdAt: Date.now(),
+    })
+    const labelSuffix = recording.label ? ` (${recording.label})` : ''
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Exported GIF recording ${recording.id}${labelSuffix}: ${recording.frames.length} frames, ${bytes.length} bytes`,
+        },
+      ],
+      download: {
+        downloadId,
+        size: bytes.length,
+        name,
+        mimeType: 'image/gif',
+        chunks: Math.ceil(bytes.length / DOWNLOAD_CHUNK_SIZE),
+      },
+    }
+  }
+  throw new Error(`Unsupported gif_creator action: ${action}`)
+}
+
+function handleDownloadChunk(params) {
+  const downloadId = String(params.downloadId || '')
+  const entry = completedDownloads.get(downloadId)
+  if (!entry) {
+    throw new Error(`Download ${downloadId} not found or expired`)
+  }
+  const totalChunks = Math.ceil(entry.bytes.length / DOWNLOAD_CHUNK_SIZE)
+  const index = Number(params.index)
+  if (!Number.isInteger(index) || index < 0 || index >= totalChunks) {
+    throw new Error(`Invalid download chunk index: ${params.index}`)
+  }
+  const start = index * DOWNLOAD_CHUNK_SIZE
+  const chunk = entry.bytes.subarray(
+    start,
+    Math.min(entry.bytes.length, start + DOWNLOAD_CHUNK_SIZE),
+  )
+  return { content: [{ type: 'text', text: bytesToBase64(chunk) }] }
+}
+
+function normalizeUploadFiles(uploads) {
+  if (!Array.isArray(uploads) || uploads.length === 0) {
+    throw new Error('No uploaded files provided')
+  }
+  return uploads.map(item => {
+    const uploadId = typeof item === 'string' ? item : item?.uploadId
+    const entry = completedUploads.get(String(uploadId || ''))
+    if (!entry) {
+      throw new Error(`Upload ${uploadId} was not found or has expired`)
+    }
+    return {
+      uploadId: String(uploadId),
+      name: entry.name,
+      mimeType:
+        (typeof item === 'object' && item?.mimeType) ||
+        entry.mime ||
+        'application/octet-stream',
+      dataBase64: bytesToBase64(entry.bytes),
+    }
+  })
+}
+
+async function fallbackUploadFiles(tab, params, files) {
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    world: 'MAIN',
+    func: (inputFiles, ref, coordinate) => {
+      const list = inputFiles.map(file => {
+        const binary = atob(String(file.dataBase64 || ''))
+        const bytes = new Uint8Array(binary.length)
+        for (let index = 0; index < binary.length; index++) {
+          bytes[index] = binary.charCodeAt(index)
+        }
+        return new File([bytes], file.name || 'upload.bin', {
+          type: file.mimeType || 'application/octet-stream',
+        })
+      })
+      let el = null
+      if (ref) {
+        el = document.querySelector(
+          `[data-openclaude-ref="${String(ref).replace(/"/g, '')}"]`,
+        )
+      }
+      if (!el && Array.isArray(coordinate)) {
+        el = document.elementFromPoint(Number(coordinate[0]), Number(coordinate[1]))
+      }
+      if (!el) el = document.querySelector('input[type="file"]')
+      if (!el) throw new Error('No file input or drop target found on the page')
+      if (typeof DataTransfer !== 'function') {
+        throw new Error('DataTransfer is not available on this page')
+      }
+      const dataTransfer = new DataTransfer()
+      for (const file of list) dataTransfer.items.add(file)
+      if (el instanceof HTMLInputElement && el.type === 'file') {
+        if (el.disabled) throw new Error('File input is disabled')
+        const descriptor = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'files',
+        )
+        if (descriptor && descriptor.set) descriptor.set.call(el, dataTransfer.files)
+        else el.files = dataTransfer.files
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+        el.dispatchEvent(new Event('change', { bubbles: true }))
+        return { ok: true, files: el.files ? el.files.length : list.length }
+      }
+      for (const type of ['dragenter', 'dragover', 'drop']) {
+        el.dispatchEvent(
+          new DragEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer,
+          }),
+        )
+      }
+      return { ok: true, files: list.length }
+    },
+    args: [
+      files.map(file => ({
+        name: file.name,
+        mimeType: file.mimeType,
+        dataBase64: file.dataBase64,
+      })),
+      params.ref || null,
+      Array.isArray(params.coordinate) ? params.coordinate : null,
+    ],
+  })
+  const result = results?.[0]?.result
+  if (!result?.ok) throw new Error(result?.error || 'File upload failed')
+  return {
+    content: [
+      { type: 'text', text: `Uploaded ${result.files} file(s) to the page` },
+    ],
+  }
+}
+
+async function handleFileUpload(tab, params) {
+  const uploads = Array.isArray(params.uploads)
+    ? params.uploads
+    : params.uploadId
+      ? [{ uploadId: params.uploadId }]
+      : []
+  const files = normalizeUploadFiles(uploads)
+  const result = await cdp.uploadFiles(tab.id, params, files)
+  const finalResult =
+    result == null ? await fallbackUploadFiles(tab, params, files) : result
+  for (const file of files) completedUploads.delete(file.uploadId)
+  return finalResult
+}
+
+async function handleBrowserBatch(params) {
+  return replaySteps(params.calls, {
+    maxSteps: MAX_BATCH_CALLS,
+    continueOnError: Boolean(params.continueOnError ?? params.continue_on_error),
+    rejectTools: ['browser_batch', 'shortcuts_execute', 'set_permission_mode'],
+    executeStep: (tool, input) =>
+      handleTool(tool, {
+        ...input,
+        tabId: input.tabId ?? params.tabId,
+        permissionMode: params.permissionMode || permissionMode,
+        clientTypeId: params.clientTypeId,
+      }),
+  })
+}
+
+async function handleShortcutsExecute(params) {
+  const shortcutId = String(params.shortcut_id ?? params.shortcutId ?? '')
+  if (!shortcutId) {
+    throw new Error('shortcuts_execute requires shortcut_id')
+  }
+  const shortcuts = await loadShortcuts()
+  const shortcut = shortcuts.find(item => item.id === shortcutId)
+  if (!shortcut) {
+    throw new Error(
+      `Shortcut not found: ${shortcutId} (use shortcuts_list to see available shortcuts)`,
+    )
+  }
+  if (shortcut.steps.length === 0) {
+    throw new Error(`Shortcut ${shortcutId} has no steps`)
+  }
+  if (shortcut.steps.length > MAX_SHORTCUT_STEPS) {
+    throw new Error(
+      `Shortcut ${shortcutId} has too many steps (${shortcut.steps.length} > ${MAX_SHORTCUT_STEPS})`,
+    )
+  }
+  return replaySteps(shortcut.steps, {
+    maxSteps: MAX_SHORTCUT_STEPS,
+    continueOnError: Boolean(params.continueOnError ?? params.continue_on_error),
+    rejectTools: ['shortcuts_execute', 'browser_batch', 'set_permission_mode'],
+    executeStep: (tool, input) =>
+      handleTool(tool, {
+        ...input,
+        tabId: input.tabId ?? params.tabId,
+        permissionMode: params.permissionMode || permissionMode,
+        clientTypeId: params.clientTypeId,
+      }),
+  })
+}
+
+async function handleUpdatePlan(params) {
+  if (typeof params.plan !== 'string') {
+    throw new Error('update_plan requires plan text')
+  }
+  const tab =
+    params.tabId != null
+      ? await chrome.tabs.get(Number(params.tabId))
+      : await activeTab()
+  const plans = await loadPlans()
+  const steps = Array.isArray(params.steps) ? params.steps : []
+  plans[String(tab.id)] = {
+    plan: params.plan,
+    steps,
+    updatedAt: Date.now(),
+  }
+  await savePlans(plans)
+  return `Plan updated for tab ${tab.id} (${steps.length} steps)`
+}
+
+async function handleTabsContext(params) {
+  await loadSessionState()
+  let groupIds = new Set(await sessionGroupTabIds())
+  if (
+    (params.createIfEmpty || params.create_if_empty) &&
+    groupIds.size === 0
+  ) {
+    const created = await chrome.tabs.create({})
+    if (created?.id != null) {
+      await trackOwnedTab(created.id)
+      groupIds = new Set(await sessionGroupTabIds())
+    }
+  }
+  const tabs = await chrome.tabs.query({})
+  return JSON.stringify({
+    tabs: tabs.map(tab => ({
+      tabId: tab.id,
+      title: tab.title,
+      url: tab.url,
+      active: tab.active,
+      windowId: tab.windowId,
+      owned: ownedTabs.has(tab.id),
+      inSessionGroup: groupIds.has(tab.id),
+    })),
+    sessionGroup:
+      sessionTabGroupId != null
+        ? { id: sessionTabGroupId, title: 'OpenClaude' }
+        : null,
+  })
+}
+
+async function handleTabsClose(params) {
+  await loadSessionState()
+  const tabId = Number(params.tabId)
+  if (!Number.isInteger(tabId) || tabId <= 0) {
+    throw new Error('tabs_close_mcp requires a tabId')
+  }
+  let tab
+  try {
+    tab = await chrome.tabs.get(tabId)
+  } catch {
+    throw new Error(`Tab ${tabId} not found`)
+  }
+  if (!ownedTabs.has(tabId)) {
+    await assertActionAllowed(
+      originFromUrl(tab.url),
+      params.permissionMode || permissionMode,
+    )
+  }
+  await chrome.tabs.remove(tabId)
+  ownedTabs.delete(tabId)
+  if (ownedTabs.size === 0) {
+    sessionTabGroupId = null
+  } else {
+    await cleanupEmptyGroup()
+  }
+  await saveSessionState()
+  return `Closed tab ${tabId}`
+}
+
 async function onNativeMessage(message) {
   if (!message || typeof message !== 'object') return
   switch (message.type) {
@@ -322,21 +974,38 @@ async function onNativeMessage(message) {
       return
     case 'session_reset':
       log('received session reset')
+      clearUploadState()
+      clearDownloadState()
+      clearGifState()
+      void clearSessionPlans()
       void cdp.detachAll()
+      void closeAllOwnedTabs()
       return
     case 'mcp_disconnected':
       clearUploadState()
+      clearDownloadState()
+      clearGifState()
+      void clearSessionPlans()
       void cdp.detachAll()
+      void closeEmptyOwnedTabs()
       return
     case 'tool_request': {
       const { requestId, method, params } = message
       try {
         const result = await handleTool(method, params || {})
+        const resultObject =
+          result && typeof result === 'object' ? result : null
         const content =
-          result && typeof result === 'object' && Array.isArray(result.content)
-            ? result.content
+          resultObject && Array.isArray(resultObject.content)
+            ? resultObject.content
             : [{ type: 'text', text: String(result) }]
-        nativePort?.postMessage({ type: 'tool_response', requestId, content })
+        nativePort?.postMessage({
+          type: 'tool_response',
+          requestId,
+          content,
+          ...(resultObject?.isError === true && { isError: true }),
+          ...(resultObject?.download && { download: resultObject.download }),
+        })
       } catch (error) {
         nativePort?.postMessage({
           type: 'tool_response',
@@ -387,6 +1056,7 @@ function permissionError(tab) {
 
 function isMutatingAction(method, params) {
   if (method === 'javascript_tool') return true
+  if (method === 'form_input' || method === 'file_upload') return true
   if (method === 'computer') {
     return !['screenshot', 'wait', 'zoom'].includes(params.action)
   }
@@ -449,7 +1119,6 @@ function executeJavascript(tabId, code) {
     target: { tabId },
     world: 'MAIN',
     func: source => {
-      // eslint-disable-next-line no-new-func
       const result = Function(source)()
       if (result === undefined) return '(no result)'
       if (typeof result === 'string') return result
@@ -522,6 +1191,9 @@ async function handleTool(method, params) {
     if (method === 'javascript_tool') {
       return executeJavascript(tab.id, params.text)
     }
+    if (method === 'file_upload') {
+      return handleFileUpload(tab, params)
+    }
     if (method === 'computer' && (params.action === 'screenshot' || params.action === 'zoom')) {
       try {
         const result = await cdp.handlePageTool(tab.id, method, params)
@@ -553,18 +1225,22 @@ async function handleTool(method, params) {
   }
 
   switch (method) {
-    case 'tabs_context_mcp': {
-      const tabs = await chrome.tabs.query({})
-      return JSON.stringify(
-        tabs.map(tab => ({
-          tabId: tab.id,
-          title: tab.title,
-          url: tab.url,
-          active: tab.active,
-          windowId: tab.windowId,
-        })),
-      )
-    }
+    case 'tabs_context_mcp':
+      return handleTabsContext(params)
+    case 'tabs_close_mcp':
+      return handleTabsClose(params)
+    case 'browser_batch':
+      return handleBrowserBatch(params)
+    case 'shortcuts_list':
+      return formatShortcutList(await loadShortcuts())
+    case 'shortcuts_execute':
+      return handleShortcutsExecute(params)
+    case 'update_plan':
+      return handleUpdatePlan(params)
+    case 'gif_creator':
+      return handleGifCreator(params)
+    case 'get_download_chunk':
+      return handleDownloadChunk(params)
     case 'tabs_create_mcp': {
       if (params.url) {
         let targetOrigin = ''
@@ -579,6 +1255,9 @@ async function handleTool(method, params) {
         )
       }
       const tab = await chrome.tabs.create(params.url ? { url: params.url } : {})
+      if (tab?.id != null) {
+        await trackOwnedTab(tab.id)
+      }
       return `Created tab ${tab.id}`
     }
     case 'navigate': {

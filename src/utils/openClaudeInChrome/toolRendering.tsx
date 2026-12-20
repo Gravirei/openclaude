@@ -89,6 +89,63 @@ function renderChromeToolUseMessage(input: Record<string, unknown>, toolName: Ch
     case 'shortcuts_execute':
       if (typeof input.shortcutId === 'string') {
         secondaryInfo.push(`shortcut_id: ${input.shortcutId}`);
+      } else if (typeof input.shortcut_id === 'string') {
+        secondaryInfo.push(`shortcut_id: ${input.shortcut_id}`);
+      }
+      break;
+    case 'form_input': {
+      const fields = Array.isArray(input.fields) ? input.fields : null;
+      if (fields) {
+        secondaryInfo.push(`${fields.length} field${fields.length === 1 ? '' : 's'}`);
+      } else if (typeof input.ref === 'string') {
+        secondaryInfo.push(`ref ${input.ref}`);
+      }
+      break;
+    }
+    case 'tabs_close_mcp':
+      if (typeof tabId === 'number') {
+        secondaryInfo.push(`tab ${tabId}`);
+      }
+      break;
+    case 'tabs_context_mcp':
+      if (input.createIfEmpty === true) {
+        secondaryInfo.push('create if empty');
+      }
+      break;
+    case 'browser_batch':
+      if (Array.isArray(input.calls)) {
+        secondaryInfo.push(`${input.calls.length} calls`);
+      }
+      break;
+    case 'file_upload':
+    case 'upload_image':
+      if (typeof input.ref === 'string') {
+        secondaryInfo.push(`ref ${input.ref}`);
+      } else if (typeof input.file_path === 'string') {
+        secondaryInfo.push(truncateToWidth(input.file_path, 24));
+      } else if (typeof input.path === 'string') {
+        secondaryInfo.push(truncateToWidth(input.path, 24));
+      }
+      break;
+    case 'gif_creator':
+      if (typeof input.action === 'string') {
+        secondaryInfo.push(input.action);
+      }
+      if (typeof input.recording_id === 'string') {
+        secondaryInfo.push(`rec ${input.recording_id}`);
+      }
+      break;
+    case 'update_plan':
+      if (typeof input.plan === 'string') {
+        secondaryInfo.push(truncateToWidth(input.plan.split('\n')[0] || 'plan', 30));
+      }
+      break;
+    case 'select_browser':
+    case 'switch_browser':
+      if (typeof input.deviceId === 'string') {
+        secondaryInfo.push(truncateToWidth(input.deviceId, 12));
+      } else if (toolName === 'switch_browser') {
+        secondaryInfo.push('next browser');
       }
       break;
     case 'javascript_tool':
@@ -99,13 +156,10 @@ function renderChromeToolUseMessage(input: Record<string, unknown>, toolName: Ch
       // In non-verbose mode, return empty string to preserve View Tab layout
       return '';
     case 'tabs_create_mcp':
-    case 'tabs_context_mcp':
-    case 'form_input':
     case 'shortcuts_list':
     case 'read_page':
-    case 'upload_image':
     case 'get_page_text':
-    case 'update_plan':
+    case 'list_connected_browsers':
       // These tools don't have meaningful secondary info to show inline.
       // Return empty string (not null) to ensure tool header still renders.
       return '';
@@ -176,6 +230,22 @@ export function renderChromeToolResultMessage(output: MCPToolResult, toolName: C
       break;
     case 'update_plan':
       summary = 'Plan updated';
+      break;
+    case 'tabs_close_mcp':
+      summary = 'Tab closed';
+      break;
+    case 'browser_batch':
+      summary = 'Batch completed';
+      break;
+    case 'file_upload':
+      summary = 'File upload completed';
+      break;
+    case 'list_connected_browsers':
+      summary = 'Browsers listed';
+      break;
+    case 'select_browser':
+    case 'switch_browser':
+      summary = 'Browser selected';
       break;
   }
   if (summary) {

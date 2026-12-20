@@ -57,7 +57,122 @@ const CDP_PAGE_TOOLS = new Set([
   'computer',
   'read_console_messages',
   'read_network_requests',
+  'form_input',
 ])
+
+const FORM_INPUT_FN = `function(value, mode, confirmed, fullAccess) {
+  const el = this;
+  if (!el || !el.tagName) throw new Error('Target is not an element');
+  if (el.disabled || el.readOnly) throw new Error('Element is disabled or read-only');
+  const style = window.getComputedStyle(el);
+  const rect = el.getBoundingClientRect();
+  if (el.type !== 'hidden' && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || (rect.width === 0 && rect.height === 0))) {
+    throw new Error('Element is not visible');
+  }
+  const autocomplete = String(el.getAttribute('autocomplete') || '').toLowerCase();
+  const type = String(el.type || '').toLowerCase();
+  const hints = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder')].filter(Boolean).join(' ').toLowerCase();
+  const sensitive = type === 'password' || /(one-time-code|cc-number|cc-csc|cc-exp|current-password|new-password)/.test(autocomplete) || /(otp|one-time|password|passcode|credit.?card|cvv|cvc)/.test(hints);
+  if (sensitive) {
+    if (fullAccess) throw new Error('Sensitive fields require explicit confirmation and cannot be filled in full access mode');
+    if (!confirmed) throw new Error('Sensitive field requires explicit confirmation (set confirm_sensitive)');
+  }
+  const nativeSetter = (proto, prop, next) => {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, prop);
+    if (descriptor && descriptor.set) descriptor.set.call(el, next);
+    else el[prop] = next;
+  };
+  const fire = () => {
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  if (el instanceof HTMLInputElement) {
+    if (type === 'file') throw new Error('Use file_upload for file inputs');
+    if (type === 'checkbox' || type === 'radio') {
+      let next = value;
+      if (typeof next !== 'boolean') {
+        if (next === 'true') next = true;
+        else if (next === 'false') next = false;
+        else throw new Error('Checkbox/radio value must be boolean');
+      }
+      nativeSetter(HTMLInputElement.prototype, 'checked', next);
+      fire();
+      return { ok: true, kind: type };
+    }
+    const text = mode === 'append' ? String(el.value || '') + String(value) : String(value);
+    nativeSetter(HTMLInputElement.prototype, 'value', text);
+    if (type === 'number' || type === 'range') {
+      if (text !== '' && Number(el.value) !== Number(text)) throw new Error('Value is not valid for this input');
+    } else if (el.value !== text && type !== 'email' && type !== 'url' && type !== 'search' && type !== 'tel') {
+      throw new Error('Value is not valid for this input');
+    }
+    if (el.validity && el.validity.badInput) throw new Error('Value is not valid for this input');
+    fire();
+    return { ok: true, kind: type || 'text' };
+  }
+  if (el instanceof HTMLTextAreaElement) {
+    const text = mode === 'append' ? String(el.value || '') + String(value) : String(value);
+    nativeSetter(HTMLTextAreaElement.prototype, 'value', text);
+    fire();
+    return { ok: true, kind: 'textarea' };
+  }
+  if (el instanceof HTMLSelectElement) {
+    if (Array.isArray(value)) {
+      if (!el.multiple) throw new Error('Multiple values require a multiple select');
+      const wanted = new Set(value.map(item => String(item)));
+      const optionSetter = Object.getOwnPropertyDescriptor(HTMLOptionElement.prototype, 'selected');
+      for (const option of el.options) {
+        const selected = wanted.has(option.value);
+        if (optionSetter && optionSetter.set) optionSetter.set.call(option, selected);
+        else option.selected = selected;
+      }
+      const selectedValues = Array.from(el.selectedOptions).map(option => option.value);
+      if (selectedValues.length !== wanted.size || selectedValues.some(item => !wanted.has(item))) {
+        throw new Error('One or more select values were not found');
+      }
+    } else {
+      const text = String(value);
+      nativeSetter(HTMLSelectElement.prototype, 'value', text);
+      if (el.value !== text) throw new Error('Select value was not found');
+    }
+    fire();
+    return { ok: true, kind: 'select' };
+  }
+  if (el instanceof HTMLElement && (el.isContentEditable || el.getAttribute('contenteditable') === 'true' || el.getAttribute('contenteditable') === '')) {
+    const text = String(value);
+    el.textContent = mode === 'append' ? String(el.textContent || '') + text : text;
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true, kind: 'contenteditable' };
+  }
+  throw new Error('Unsupported element for form_input');
+}`
+
+const UPLOAD_FILES_FN = `function(files) {
+  const list = (files || []).map(file => {
+    const binary = atob(String(file.dataBase64 || ''));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new File([bytes], file.name || 'upload.bin', { type: file.mimeType || 'application/octet-stream' });
+  });
+  if (typeof DataTransfer !== 'function') throw new Error('DataTransfer is not available on this page');
+  const dataTransfer = new DataTransfer();
+  for (const file of list) dataTransfer.items.add(file);
+  const el = this;
+  if (el instanceof HTMLInputElement && el.type === 'file') {
+    if (el.disabled) throw new Error('File input is disabled');
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'files');
+    if (descriptor && descriptor.set) descriptor.set.call(el, dataTransfer.files);
+    else el.files = dataTransfer.files;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true, files: el.files ? el.files.length : list.length };
+  }
+  el.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer }));
+  el.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer }));
+  el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  return { ok: true, files: list.length };
+}`
 
 const SENSITIVE_HEADER_NAMES = new Set([
   'authorization',
@@ -766,6 +881,15 @@ function clampToolText(text) {
   return `${value.slice(0, MAX_TOOL_TEXT_CHARS)}\n... (truncated)`
 }
 
+function extractPageError(result) {
+  const details = result?.exceptionDetails
+  if (!details) return null
+  const description =
+    details.exception?.description || details.text || 'Page operation failed'
+  const match = /Error:\s*([^\n]*)/.exec(String(description))
+  return match ? match[1] : String(description).split('\n')[0]
+}
+
 export class CdpManager {
   constructor(options = {}) {
     this.log = options.log || (() => {})
@@ -1113,6 +1237,9 @@ export class CdpManager {
         break
       case 'read_network_requests':
         result = this.readNetwork(session, params)
+        break
+      case 'form_input':
+        result = await this.formInput(session, params)
         break
       default:
         return null
@@ -1953,6 +2080,193 @@ export class CdpManager {
       scale *= 0.7
     }
     throw new Error('Screenshot is too large to transfer over the browser bridge')
+  }
+
+  async formInput(session, params = {}) {
+    const updates = []
+    if (Array.isArray(params.fields) && params.fields.length > 0) {
+      for (const field of params.fields) {
+        if (!field || typeof field.ref !== 'string' || field.value === undefined) {
+          throw new Error('Each form_input field requires ref and value')
+        }
+        updates.push({
+          ref: field.ref,
+          value: field.value,
+          mode: field.mode || params.mode || 'replace',
+          confirmSensitive: Boolean(
+            field.confirm_sensitive ?? params.confirm_sensitive,
+          ),
+        })
+      }
+    } else if (typeof params.ref === 'string' && params.value !== undefined) {
+      updates.push({
+        ref: params.ref,
+        value: params.value,
+        mode: params.mode || 'replace',
+        confirmSensitive: Boolean(params.confirm_sensitive),
+      })
+    } else {
+      throw new Error('form_input requires ref+value or fields')
+    }
+    const fullAccess = params.permissionMode === 'skip_all_permission_checks'
+    for (const update of updates) {
+      let entry = session.refs.get(String(update.ref))
+      if (!entry) {
+        await this.snapshot(session, {})
+        entry = session.refs.get(String(update.ref))
+      }
+      if (!entry?.backendNodeId) {
+        throw new Error(`Unknown element ref: ${update.ref}`)
+      }
+      const targetSession = this.getChildSession(session, entry.cdpSessionId)
+      try {
+        await targetSession.send('DOM.focus', {
+          backendNodeId: entry.backendNodeId,
+        })
+      } catch {
+        // Focus is best-effort; the value setter still works for most inputs.
+      }
+      const resolved = await targetSession.send('DOM.resolveNode', {
+        backendNodeId: entry.backendNodeId,
+      })
+      const objectId = resolved?.object?.objectId
+      if (!objectId) throw new Error(`Could not resolve element ref: ${update.ref}`)
+      const result = await targetSession.send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: FORM_INPUT_FN,
+        arguments: [
+          { value: update.value },
+          { value: update.mode },
+          { value: update.confirmSensitive },
+          { value: fullAccess },
+        ],
+        awaitPromise: true,
+        returnByValue: true,
+      })
+      const pageError = extractPageError(result)
+      if (pageError) throw new Error(pageError)
+      if (!result?.result?.value?.ok) {
+        throw new Error(`form_input failed for ref ${update.ref}`)
+      }
+    }
+    return `Filled ${updates.length} field${updates.length === 1 ? '' : 's'}`
+  }
+
+  async uploadFiles(tabId, params = {}, files = []) {
+    if (!Array.isArray(files) || files.length === 0) {
+      throw new Error('No files to upload')
+    }
+    const session = await this.attach(tabId)
+    if (!session) return null
+    this.touch(session)
+    let targetSession = session
+    let objectId = null
+    if (params.ref) {
+      let entry = session.refs.get(String(params.ref))
+      if (!entry) {
+        await this.snapshot(session, {})
+        entry = session.refs.get(String(params.ref))
+      }
+      if (!entry?.backendNodeId) {
+        throw new Error(`Unknown element ref: ${params.ref}`)
+      }
+      targetSession = this.getChildSession(session, entry.cdpSessionId)
+      const resolved = await targetSession.send('DOM.resolveNode', {
+        backendNodeId: entry.backendNodeId,
+      })
+      objectId = resolved?.object?.objectId || null
+      if (!objectId) {
+        throw new Error(`Could not resolve element ref: ${params.ref}`)
+      }
+    } else {
+      const point = parseCoordinate(params.coordinate)
+      const findExpr = point
+        ? `(() => { const el = document.elementFromPoint(${point[0]}, ${point[1]}); window.__openclaudeUploadTarget = el || null; return Boolean(el) })()`
+        : `(() => { const active = document.activeElement; let el = active && active.tagName === 'INPUT' && active.type === 'file' ? active : null; if (!el) el = document.querySelector('input[type="file"]'); window.__openclaudeUploadTarget = el || null; return Boolean(el) })()`
+      const found = await session.send('Runtime.evaluate', {
+        expression: findExpr,
+        returnByValue: true,
+      })
+      if (!found?.result?.value) {
+        throw new Error('No file input or drop target found on the page; pass a ref')
+      }
+      const targetEval = await session.send('Runtime.evaluate', {
+        expression: 'window.__openclaudeUploadTarget',
+      })
+      objectId = targetEval?.result?.objectId || null
+      if (!objectId) {
+        throw new Error('No file input or drop target found on the page; pass a ref')
+      }
+    }
+    const result = await targetSession.send('Runtime.callFunctionOn', {
+      objectId,
+      functionDeclaration: UPLOAD_FILES_FN,
+      arguments: [
+        {
+          value: files.map(file => ({
+            name: file.name,
+            mimeType: file.mimeType || 'application/octet-stream',
+            dataBase64: file.dataBase64,
+          })),
+        },
+      ],
+      awaitPromise: true,
+      returnByValue: true,
+    })
+    const pageError = extractPageError(result)
+    if (pageError) throw new Error(pageError)
+    const value = result?.result?.value
+    if (!value?.ok) throw new Error('File upload did not complete')
+    return {
+      content: [
+        { type: 'text', text: `Uploaded ${value.files} file(s) to the page` },
+      ],
+    }
+  }
+
+  async captureGifFrame(tabId, options = {}) {
+    const session = await this.attach(tabId)
+    if (!session) {
+      throw new Error('GIF recording requires debugger access to this tab')
+    }
+    this.touch(session)
+    const metrics = await this.getVisualMetrics(session)
+    const viewport = metrics.visualViewport
+    const width = viewport.clientWidth || 800
+    const height = viewport.clientHeight || 600
+    const maxDimension = Math.max(
+      64,
+      Number(options.maxDimension ?? 800) || 800,
+    )
+    const quality = Math.max(
+      1,
+      Math.min(100, Number(options.quality ?? 70) || 70),
+    )
+    const format = options.format === 'png' ? 'png' : 'jpeg'
+    const mimeType = format === 'png' ? 'image/png' : 'image/jpeg'
+    const baseClip = viewportClipFromMetrics(metrics, 1)
+    let scale = Math.min(1, maxDimension / Math.max(width, height))
+    for (let attempt = 0; attempt < 7; attempt++) {
+      const params = {
+        format,
+        clip: { ...baseClip, scale: Number(scale.toFixed(4)) },
+        fromSurface: true,
+        captureBeyondViewport: false,
+      }
+      if (format === 'jpeg') params.quality = quality
+      const result = await session.send('Page.captureScreenshot', params)
+      const data = result?.data || ''
+      if (data.length <= MAX_SCREENSHOT_BASE64) {
+        return {
+          data,
+          mimeType,
+          width: Math.max(1, Math.round(baseClip.width * scale)),
+          height: Math.max(1, Math.round(baseClip.height * scale)),
+        }
+      }
+      scale *= 0.75
+    }
+    throw new Error('GIF frame is too large to capture')
   }
 
   readConsole(session, params = {}) {
