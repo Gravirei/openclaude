@@ -1114,7 +1114,7 @@ export function Config({
   }] : []), {
     id: 'openClaudeInChromeDefaultEnabled',
     label: 'OpenClaude in Chrome enabled by default',
-    value: globalConfig.openClaudeInChromeDefaultEnabled ?? true,
+    value: globalConfig.openClaudeInChromeDefaultEnabled ?? false,
     type: 'boolean' as const,
     onChange(enabled_5: boolean) {
       saveGlobalConfig(current_18 => ({

@@ -1,12 +1,20 @@
 import { createConnection, type Socket } from 'node:net'
 import { BROWSER_PROTOCOL_VERSION } from './types.js'
+import {
+  OPENCLAUDE_CHROME_MIN_EXTENSION_VERSION,
+} from '../constants.js'
+import {
+  isExtensionVersionCompatible,
+} from '../extensionVersion.js'
 import type {
   BrowserIdentity,
   Logger,
   NotificationHandler,
   PermissionDecision,
+  PermissionMode,
   PermissionRequestHandler,
   PermissionRequestPayload,
+  SessionState,
   ToolResultPayload,
   UploadResult,
 } from './types.js'
@@ -30,6 +38,11 @@ type PendingCall = {
 
 type IdentityWaiter = {
   resolve: (identity: BrowserIdentity | null) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+type SessionStateWaiter = {
+  resolve: (state: SessionState | null) => void
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -87,6 +100,54 @@ export function splitUploadChunks(data: Buffer): string[] {
   return chunks
 }
 
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
+}
+
+function parsePermissionMode(value: unknown): PermissionMode | undefined {
+  return value === 'ask' ||
+    value === 'follow_a_plan' ||
+    value === 'skip_site_check' ||
+    value === 'skip_all_permission_checks'
+    ? value
+    : undefined
+}
+
+export function parseSessionState(
+  record: Record<string, unknown>,
+): SessionState | null {
+  if (
+    !record.sessionGrants ||
+    typeof record.sessionGrants !== 'object' ||
+    !record.sessionDenies ||
+    typeof record.sessionDenies !== 'object'
+  ) {
+    return null
+  }
+  const grants = record.sessionGrants as Record<string, unknown>
+  const denies = record.sessionDenies as Record<string, unknown>
+  const permissionMode = parsePermissionMode(record.permissionMode)
+  return {
+    ...(permissionMode && { permissionMode }),
+    sessionGrants: {
+      read: stringList(grants.read),
+      action: stringList(grants.action),
+    },
+    sessionDenies: {
+      read: stringList(denies.read),
+      action: stringList(denies.action),
+    },
+    ...(typeof record.extensionVersion === 'string' && {
+      extensionVersion: record.extensionVersion,
+    }),
+    ...(typeof record.protocolVersion === 'number' && {
+      protocolVersion: record.protocolVersion,
+    }),
+  }
+}
+
 function parsePermissionRequest(
   record: Record<string, unknown>,
 ): PermissionRequestPayload | null {
@@ -126,6 +187,8 @@ export class BrowserBridgeClient {
   private identity: BrowserIdentity | null = null
   private identityChecked = false
   private identityWaiters: IdentityWaiter[] = []
+  private sessionState: SessionState | null = null
+  private sessionStateWaiters: SessionStateWaiter[] = []
   private identityProtocolError: string | null = null
   private uploadAckWaiters = new Map<string, Map<number, UploadAckWaiter>>()
   private uploadResultWaiters = new Map<string, UploadResultWaiter>()
@@ -150,6 +213,27 @@ export class BrowserBridgeClient {
 
   get identityInfo(): BrowserIdentity | null {
     return this.identity
+  }
+
+  get sessionStateInfo(): SessionState | null {
+    return this.sessionState
+  }
+
+  waitForSessionState(timeoutMs: number): Promise<SessionState | null> {
+    if (this.sessionState) return Promise.resolve(this.sessionState)
+    if (!this.isConnected) return Promise.resolve(null)
+    return new Promise(resolve => {
+      const waiter: SessionStateWaiter = {
+        resolve,
+        timer: setTimeout(() => {
+          this.sessionStateWaiters = this.sessionStateWaiters.filter(
+            item => item !== waiter,
+          )
+          resolve(null)
+        }, timeoutMs),
+      }
+      this.sessionStateWaiters.push(waiter)
+    })
   }
 
   get protocolError(): string | null {
@@ -237,6 +321,7 @@ export class BrowserBridgeClient {
     this.socket = socket
     this.buffer = Buffer.alloc(0)
     this.identity = null
+    this.sessionState = null
     this.identityChecked = false
     this.identityProtocolError = null
     socket.on('data', chunk => this.onData(chunk))
@@ -282,6 +367,12 @@ export class BrowserBridgeClient {
       this.identityProtocolError =
         `Extension protocol v${identity.protocolVersion || '?'} does not match ` +
         `CLI protocol v${BROWSER_PROTOCOL_VERSION}. Rebuild/reload the OpenClaude in Chrome extension.`
+      this.logger.warn(`[Browser bridge] ${this.identityProtocolError}`)
+    } else if (!isExtensionVersionCompatible(identity.extensionVersion)) {
+      this.identityProtocolError =
+        `Extension version v${identity.extensionVersion || 'unknown'} is older than ` +
+        `required v${OPENCLAUDE_CHROME_MIN_EXTENSION_VERSION}. ` +
+        `Update/reload the OpenClaude in Chrome extension (run npm run build:extension or reload the unpacked extension).`
       this.logger.warn(`[Browser bridge] ${this.identityProtocolError}`)
     }
     this.identity = identity
@@ -342,6 +433,16 @@ export class BrowserBridgeClient {
       return
     }
     if (record.type === 'session_state') {
+      const state = parseSessionState(record)
+      if (state) {
+        this.sessionState = state
+        const waiters = this.sessionStateWaiters
+        this.sessionStateWaiters = []
+        for (const waiter of waiters) {
+          clearTimeout(waiter.timer)
+          waiter.resolve(state)
+        }
+      }
       return
     }
     if (record.type === 'error') {
@@ -406,6 +507,7 @@ export class BrowserBridgeClient {
     this.socket = null
     this.buffer = Buffer.alloc(0)
     this.identity = null
+    this.sessionState = null
     this.identityChecked = false
     this.identityProtocolError = null
     const error = new Error(`Browser bridge disconnected: ${reason}`)
@@ -417,6 +519,12 @@ export class BrowserBridgeClient {
     const waiters = this.identityWaiters
     this.identityWaiters = []
     for (const waiter of waiters) {
+      clearTimeout(waiter.timer)
+      waiter.resolve(null)
+    }
+    const stateWaiters = this.sessionStateWaiters
+    this.sessionStateWaiters = []
+    for (const waiter of stateWaiters) {
       clearTimeout(waiter.timer)
       waiter.resolve(null)
     }

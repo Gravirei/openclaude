@@ -4,9 +4,7 @@ import { join } from 'path'
 import {
   getSessionDangerousPermissionMode,
   getIsInteractive,
-  getIsNonInteractiveSession,
 } from '../../bootstrap/state.js'
-import { getFeatureValue_CACHED_MAY_BE_STALE } from '../../services/analytics/growthbook.js'
 import type { ScopedMcpServerConfig } from '../../services/mcp/types.js'
 import { isInBundledMode } from '../bundledMode.js'
 import { getGlobalConfig, saveGlobalConfig } from '../config.js'
@@ -20,8 +18,13 @@ import {
   getAllBrowserDataPaths,
   getAllNativeMessagingHostsDirs,
   getAllWindowsRegistryKeys,
-  openInChrome,
 } from './common.js'
+import {
+  OPENCLAUDE_CHROME_EXTENSION_ID_DEFAULT,
+  OPENCLAUDE_CHROME_EXTENSION_ID_ENV,
+  OPENCLAUDE_CHROME_EXTENSION_STATUS_PAGE,
+} from './constants.js'
+import { openOpenClaudeChromeExtensionPage } from './extensionPage.js'
 import {
   createWrapperScript,
   resolveOpenClaudeInChromeLaunches,
@@ -32,17 +35,11 @@ import {
   isChromeExtensionInstalledPortable,
 } from './setupPortable.js'
 
-const CHROME_EXTENSION_RECONNECT_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md'
-const CHROME_EXTENSION_ID_ENV = 'OPENCLAUDE_CHROME_EXTENSION_ID'
+const CHROME_EXTENSION_ID_ENV = OPENCLAUDE_CHROME_EXTENSION_ID_ENV
 const NATIVE_HOST_IDENTIFIER = 'com.openclaude.browser_extension'
 const NATIVE_HOST_MANIFEST_NAME = `${NATIVE_HOST_IDENTIFIER}.json`
 
 export function shouldEnableOpenClaudeInChrome(chromeFlag?: boolean): boolean {
-  // Disable by default in non-interactive sessions (e.g., SDK, CI)
-  if (getIsNonInteractiveSession() && chromeFlag !== true) {
-    return false
-  }
-
   // Check CLI flags
   if (chromeFlag === true) {
     return true
@@ -51,7 +48,8 @@ export function shouldEnableOpenClaudeInChrome(chromeFlag?: boolean): boolean {
     return false
   }
 
-  // Check environment variables
+  // Explicit env/config still work in non-interactive sessions (e.g., SDK/CI);
+  // only auto-detection is disabled there.
   if (isEnvTruthy(process.env.OPENCLAUDE_ENABLE_CFC)) {
     return true
   }
@@ -68,20 +66,27 @@ export function shouldEnableOpenClaudeInChrome(chromeFlag?: boolean): boolean {
   return false
 }
 
-let shouldAutoEnable: boolean | undefined = undefined
 let pendingOpenClaudeInChromeSetup: Promise<void> | null = null
 
-export function shouldAutoEnableOpenClaudeInChrome(): boolean {
-  if (shouldAutoEnable !== undefined) {
-    return shouldAutoEnable
-  }
+export function shouldPromptForOpenClaudeInChromeStartup(
+  chromeFlag?: boolean,
+): boolean {
+  if (!getIsInteractive()) return false
+  if (chromeFlag !== undefined) return false
+  if (process.env.OPENCLAUDE_ENABLE_CFC !== undefined) return false
+  return getGlobalConfig().openClaudeInChromeDefaultEnabled === undefined
+}
 
-  shouldAutoEnable =
-    getIsInteractive() &&
-    isChromeExtensionInstalled_CACHED_MAY_BE_STALE() &&
-    getFeatureValue_CACHED_MAY_BE_STALE('tengu_chrome_auto_enable', false)
-
-  return shouldAutoEnable
+export function shouldAutoEnableOpenClaudeInChrome(
+  chromeFlag?: boolean,
+  extensionInstalled?: boolean,
+): boolean {
+  if (chromeFlag === false) return false
+  if (!getIsInteractive()) return false
+  if (isEnvDefinedFalsy(process.env.OPENCLAUDE_ENABLE_CFC)) return false
+  const config = getGlobalConfig()
+  if (config.openClaudeInChromeDefaultEnabled === false) return false
+  return extensionInstalled ?? isChromeExtensionInstalled_CACHED_MAY_BE_STALE()
 }
 
 export function waitForOpenClaudeInChromeSetup(): Promise<void> {
@@ -150,6 +155,34 @@ export function setupOpenClaudeInChrome(): {
   }
 }
 
+export function shouldOpenChromeStatusPageOnInstall({
+  wasNativeHostInstalled,
+  extensionInstalled,
+}: {
+  wasNativeHostInstalled: boolean
+  extensionInstalled: boolean
+}): boolean {
+  return !wasNativeHostInstalled && extensionInstalled
+}
+
+export function getNativeHostExtensionIds({
+  configuredId,
+  detectedId,
+}: {
+  configuredId?: string | null
+  detectedId?: string | null
+}): string[] {
+  return [
+    ...new Set(
+      [
+        OPENCLAUDE_CHROME_EXTENSION_ID_DEFAULT,
+        configuredId,
+        detectedId,
+      ].filter((id): id is string => Boolean(id)),
+    ),
+  ]
+}
+
 /**
  * Get native messaging hosts directories for all supported browsers
  * Returns an array of directories where the native host manifest should be installed
@@ -178,27 +211,26 @@ export async function installChromeNativeHostManifest(
 
   const configuredId =
     process.env[CHROME_EXTENSION_ID_ENV] ?? getGlobalConfig().browserExtensionId
-  const extensionId =
-    configuredId ??
-    (await findOpenClaudeExtensionId(getAllBrowserDataPaths(), logForDebugging))
-  if (!extensionId) {
-    logForDebugging(
-      `[OpenClaude in Chrome] No extension ID found. Install the OpenClaude in Chrome extension or set ${CHROME_EXTENSION_ID_ENV}; skipping native host manifest.`,
-      { level: 'error' },
-    )
-    return
-  }
+  const detectedId = await findOpenClaudeExtensionId(
+    getAllBrowserDataPaths(),
+    logForDebugging,
+  )
+  const extensionIds = getNativeHostExtensionIds({
+    configuredId,
+    detectedId,
+  })
 
   const manifest = {
     name: NATIVE_HOST_IDENTIFIER,
     description: 'OpenClaude in Chrome Native Host',
     path: manifestBinaryPath,
     type: 'stdio',
-    allowed_origins: [`chrome-extension://${extensionId}/`],
+    allowed_origins: extensionIds.map(id => `chrome-extension://${id}/`),
   }
 
   const manifestContent = jsonStringify(manifest, null, 2)
   let anyManifestUpdated = false
+  let anyManifestExisting = false
 
   // Install manifest to all browser directories
   for (const manifestDir of manifestDirs) {
@@ -209,6 +241,7 @@ export async function installChromeNativeHostManifest(
       () => null,
     )
     if (existingContent === manifestContent) {
+      anyManifestExisting = true
       continue
     }
 
@@ -233,20 +266,37 @@ export async function installChromeNativeHostManifest(
     registerWindowsNativeHosts(manifestPath)
   }
 
-  // Restart the native host if we have rewritten any manifest
-  if (anyManifestUpdated) {
-    void isChromeExtensionInstalled().then(isInstalled => {
-      if (isInstalled) {
-        logForDebugging(
-          `[OpenClaude in Chrome] First-time install detected, opening reconnect page in browser`,
-        )
-        void openInChrome(CHROME_EXTENSION_RECONNECT_URL)
-      } else {
-        logForDebugging(
-          `[OpenClaude in Chrome] First-time install detected, but extension not installed, skipping reconnect`,
-        )
-      }
-    })
+  const config = getGlobalConfig()
+  const firstInstall = !config.openClaudeInChromeNativeHostInstalled
+  if ((anyManifestUpdated || anyManifestExisting) && firstInstall) {
+    saveGlobalConfig(prev => ({
+      ...prev,
+      openClaudeInChromeNativeHostInstalled: true,
+    }))
+    const installed = await isChromeExtensionInstalled().catch(() => false)
+    if (
+      shouldOpenChromeStatusPageOnInstall({
+        wasNativeHostInstalled: Boolean(
+          config.openClaudeInChromeNativeHostInstalled,
+        ),
+        extensionInstalled: installed,
+      })
+    ) {
+      logForDebugging(
+        `[OpenClaude in Chrome] Native host installed for the first time; opening extension status page`,
+      )
+      void openOpenClaudeChromeExtensionPage(
+        OPENCLAUDE_CHROME_EXTENSION_STATUS_PAGE,
+      )
+    } else {
+      logForDebugging(
+        `[OpenClaude in Chrome] Native host installed for the first time, but extension not installed; skipping status page`,
+      )
+    }
+  } else if (anyManifestUpdated) {
+    logForDebugging(
+      `[OpenClaude in Chrome] Updated native host manifest (reconnect from the extension status page if needed)`,
+    )
   }
 }
 

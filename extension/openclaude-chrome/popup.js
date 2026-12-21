@@ -22,9 +22,10 @@ async function loadPlan() {
 }
 
 chrome.runtime.sendMessage({ type: 'openclaude_status' }, response => {
+  const version = response?.extensionVersion ? ` · v${response.extensionVersion}` : ''
   status.textContent = response?.connected
-    ? 'Connected to OpenClaude'
-    : 'Not connected — start OpenClaude with --chrome'
+    ? `Connected to OpenClaude${version}`
+    : `Not connected — start OpenClaude with --chrome${version}`
 })
 
 document.getElementById('send').addEventListener('click', async () => {
@@ -44,6 +45,14 @@ document.getElementById('send').addEventListener('click', async () => {
 
 document.getElementById('options').addEventListener('click', () => {
   chrome.runtime.openOptionsPage()
+})
+
+document.getElementById('statusPage').addEventListener('click', () => {
+  if (chrome.tabs?.create) {
+    chrome.tabs.create({ url: chrome.runtime.getURL('status.html') })
+  } else {
+    window.open(chrome.runtime.getURL('status.html'))
+  }
 })
 
 loadPlan()

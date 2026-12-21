@@ -97,7 +97,7 @@ describe.skipIf(process.platform === 'win32')('browser MCP server M3 permissions
         encodeFrame({
           type: 'identity',
           protocolVersion: BROWSER_PROTOCOL_VERSION,
-          extensionVersion: '0.2.0',
+          extensionVersion: '0.39.0',
           deviceId: options.deviceId,
           browser: 'chrome',
           capabilities: ['upload'],

@@ -14,6 +14,10 @@ import type {
 } from 'src/entrypoints/agentSdkTypes.js'
 import { SDKControlElicitationResponseSchema } from 'src/entrypoints/sdk/controlSchemas.js'
 import type {
+  PermissionDecision as ChromePermissionDecision,
+  PermissionRequestPayload as ChromePermissionRequestPayload,
+} from 'src/utils/openClaudeInChrome/browser/types.js'
+import type {
   SDKControlRequest,
   SDKControlResponse,
   StdinMessage,
@@ -788,6 +792,55 @@ export class StructuredIO {
       return result
     } catch {
       return { action: 'cancel' as const }
+    }
+  }
+
+  /**
+   * Forwards an OpenClaude in Chrome site consent request to the SDK host as a
+   * chrome_permission control_request and waits for its decision. Times out or
+   * denies when the host does not understand the request.
+   */
+  async requestChromePermission(
+    request: ChromePermissionRequestPayload,
+    timeoutMs = 60_000,
+  ): Promise<ChromePermissionDecision> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const result = await this.sendRequest<{ decision: ChromePermissionDecision }>(
+        {
+          subtype: 'chrome_permission',
+          origin: request.origin,
+          category: request.category,
+          tool_name: request.toolName,
+          ...(request.risk && { risk: request.risk }),
+          ...(request.actionSummary && {
+            action_summary: request.actionSummary,
+          }),
+        },
+        z.object({
+          decision: z.enum([
+            'allow_once',
+            'allow_site_session',
+            'allow_site_persistent',
+            'deny',
+            'deny_site_session',
+          ]),
+        }),
+        controller.signal,
+      )
+      const allowed: ChromePermissionDecision[] = [
+        'allow_once',
+        'allow_site_session',
+        'allow_site_persistent',
+        'deny',
+        'deny_site_session',
+      ]
+      return allowed.includes(result.decision) ? result.decision : 'deny'
+    } catch {
+      return 'deny'
+    } finally {
+      clearTimeout(timer)
     }
   }
 

@@ -5,8 +5,10 @@ The extension side-panel / Cowork / Claude Desktop feature set (step 5) is
 explicitly out of scope.
 
 Milestone status: M0 (protocol/registry/chunking), M1 (CDP interaction and page
-understanding), and M2 (missing tools and session lifecycle) are committed;
-M3 (permissions and safety) is implemented on this branch; M4–M5 are pending.
+understanding), M2 (missing tools and session lifecycle), and M3 (permissions
+and safety) are committed; M4 (startup/install/distribution/VS Code) is
+implemented on this branch pending verification; M5 (verification and release)
+is pending.
 
 Branch: `feat/openclaude-in-chrome`.
 

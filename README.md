@@ -602,6 +602,20 @@ export WEB_FETCH_PROVIDER=aimlapi
 
 `WEB_FETCH_PROVIDER=aimlapi` takes precedence over a Firecrawl key for `WebFetch`. Having `AIMLAPI_API_KEY` set without it does not change how pages are fetched. See [AI/ML API Setup](docs/aimlapi-setup.md#webfetch-through-the-aiml-api-toolbox).
 
+## OpenClaude in Chrome
+
+OpenClaude can drive your real Chrome tabs through the first-party
+`extension/openclaude-chrome` MV3 extension and local native host. Use
+`openclaude --chrome` (or `--no-chrome` to disable for one session), `/chrome`
+for connection status, reconnect, browser selection, and the shared
+enabled-by-default setting, or `@browser` in the VS Code chat panel. Site
+access uses two-layer read/action consent with CLI permission prompts, session
+and persistent grants, blocked/high-risk origin policy, and one-time guards for
+sensitive fields. No claude.ai subscription or Anthropic bridge is required.
+See [extension/openclaude-chrome/README.md](extension/openclaude-chrome/README.md)
+for install/build steps, `bun run build:extension`, permission modes,
+platform support, and troubleshooting.
+
 ## Headless gRPC Server
 
 OpenClaude can run as a headless gRPC service with bidirectional streaming —

@@ -121,6 +121,35 @@ export const SDKControlPermissionRequestSchema = lazySchema(() =>
     .describe('Requests permission to use a tool with the given input.'),
 )
 
+export const SDKControlChromePermissionRequestSchema = lazySchema(() =>
+  z
+    .object({
+      subtype: z.literal('chrome_permission'),
+      origin: z.string(),
+      category: z.enum(['read', 'action']),
+      tool_name: z.string(),
+      risk: z.string().optional(),
+      action_summary: z.string().optional(),
+    })
+    .describe(
+      'Requests a Chrome site consent decision from the SDK host for the OpenClaude in Chrome extension.',
+    ),
+)
+
+export const SDKControlChromePermissionResponseSchema = lazySchema(() =>
+  z
+    .object({
+      decision: z.enum([
+        'allow_once',
+        'allow_site_session',
+        'allow_site_persistent',
+        'deny',
+        'deny_site_session',
+      ]),
+    })
+    .describe('Chrome site consent decision returned by the SDK host.'),
+)
+
 export const SDKControlSetPermissionModeRequestSchema = lazySchema(() =>
   z
     .object({
@@ -553,6 +582,7 @@ export const SDKControlRequestInnerSchema = lazySchema(() =>
   z.union([
     SDKControlInterruptRequestSchema(),
     SDKControlPermissionRequestSchema(),
+    SDKControlChromePermissionRequestSchema(),
     SDKControlInitializeRequestSchema(),
     SDKControlSetPermissionModeRequestSchema(),
     SDKControlSetModelRequestSchema(),

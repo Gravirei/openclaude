@@ -1,299 +1,285 @@
-import { c as _c } from "react-compiler-runtime";
 import React, { useState } from 'react';
 import { type OptionWithDescription, Select } from '../../components/CustomSelect/select.js';
 import { Dialog } from '../../components/design-system/Dialog.js';
 import { Box, Text } from '../../ink.js';
-import { useAppState } from '../../state/AppState.js';
-import { openBrowser } from '../../utils/browser.js';
-import { OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME, openInChrome } from '../../utils/openClaudeInChrome/common.js';
-import { listConnectedBrowsers, selectConnectedBrowser } from '../../utils/openClaudeInChrome/browsers.js';
+import { openInChrome } from '../../utils/openClaudeInChrome/common.js';
+import { getSelectedBrowser, summarizeSessionState } from '../../utils/openClaudeInChrome/chromeStatus.js';
+import { listConnectedBrowsers, reconnectOpenClaudeInChrome, selectConnectedBrowser } from '../../utils/openClaudeInChrome/browsers.js';
 import type { BrowserInfo } from '../../utils/openClaudeInChrome/browser/types.js';
+import { OPENCLAUDE_CHROME_EXTENSION_README_URL } from '../../utils/openClaudeInChrome/constants.js';
+import { openOpenClaudeChromeExtensionPage } from '../../utils/openClaudeInChrome/extensionPage.js';
 import { isChromeExtensionInstalled } from '../../utils/openClaudeInChrome/setup.js';
 import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js';
 import { env } from '../../utils/env.js';
-import { isRunningOnHomespace } from '../../utils/envUtils.js';
-const CHROME_EXTENSION_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md';
-const CHROME_PERMISSIONS_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md';
-const CHROME_RECONNECT_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md';
-type MenuAction = 'install-extension' | 'reconnect' | 'manage-permissions' | 'toggle-default';
+
+type MenuAction =
+  | 'install-extension'
+  | 'reconnect'
+  | 'manage-permissions'
+  | 'open-status'
+  | 'toggle-default';
+
 type Props = {
   onDone: (result?: string) => void;
   isExtensionInstalled: boolean;
   configEnabled: boolean | undefined;
-  isClaudeAISubscriber: boolean;
   isWSL: boolean;
   browsers?: BrowserInfo[];
+  selectedDeviceId?: string;
 };
-function OpenClaudeInChromeMenu(t0) {
-  const $ = _c(41);
-  const {
-    onDone,
-    isExtensionInstalled: installed,
-    configEnabled,
-    isClaudeAISubscriber,
-    isWSL,
-    browsers = []
-  } = t0;
-  const mcpClients = useAppState(_temp);
-  const [selectKey, setSelectKey] = useState(0);
+
+function OpenClaudeInChromeMenu({
+  onDone,
+  isExtensionInstalled: initialInstalled,
+  configEnabled,
+  isWSL,
+  browsers: initialBrowsers = [],
+  selectedDeviceId: initialSelectedDeviceId,
+}: Props) {
+  const [installed, setInstalled] = useState(initialInstalled);
   const [enabledByDefault, setEnabledByDefault] = useState(configEnabled ?? false);
+  const [browsers, setBrowsers] = useState(initialBrowsers);
+  const [selectedDeviceId, setSelectedDeviceId] = useState(initialSelectedDeviceId);
+  const [message, setMessage] = useState<string | null>(null);
   const [showInstallHint, setShowInstallHint] = useState(false);
-  const [isExtensionInstalled, setIsExtensionInstalled] = useState(installed);
-  let t1;
-  if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-    t1 = false && isRunningOnHomespace();
-    $[0] = t1;
-  } else {
-    t1 = $[0];
-  }
-  const isHomespace = t1;
-  let t2;
-  if ($[1] !== mcpClients) {
-    t2 = mcpClients.find(_temp2);
-    $[1] = mcpClients;
-    $[2] = t2;
-  } else {
-    t2 = $[2];
-  }
-  const chromeClient = t2;
-  const isConnected = chromeClient?.type === "connected";
-  let t3;
-  if ($[3] === Symbol.for("react.memo_cache_sentinel")) {
-    t3 = function openUrl(url) {
-      if (isHomespace) {
-        openBrowser(url);
-      } else {
-        openInChrome(url);
+  const [busy, setBusy] = useState(false);
+
+  const selectedBrowser = getSelectedBrowser(browsers, selectedDeviceId);
+  const grants = summarizeSessionState(selectedBrowser?.sessionState);
+  const isConnected = browsers.length > 0;
+
+  async function handleAction(action: string) {
+    if (busy) return;
+    if (action.startsWith('browser:')) {
+      const deviceId = action.slice('browser:'.length);
+      setBusy(true);
+      try {
+        await selectConnectedBrowser(deviceId);
+        setSelectedDeviceId(deviceId);
+        setBrowsers(await listConnectedBrowsers().catch(() => browsers));
+        setMessage(`Selected browser ${deviceId.slice(0, 8)}`);
+      } catch (error) {
+        setMessage(`Failed to select browser: ${String((error as Error)?.message || error)}`);
+      } finally {
+        setBusy(false);
       }
-    };
-    $[3] = t3;
-  } else {
-    t3 = $[3];
-  }
-  const openUrl = t3;
-  let t4;
-  if ($[4] !== enabledByDefault) {
-    t4 = function handleAction(action) {
-      bb22: switch (action) {
-        case "install-extension":
-          {
-            setSelectKey(_temp3);
-            setShowInstallHint(true);
-            openUrl(CHROME_EXTENSION_URL);
-            break bb22;
-          }
-        case "reconnect":
-          {
-            setSelectKey(_temp4);
-            isChromeExtensionInstalled().then(installed_0 => {
-              setIsExtensionInstalled(installed_0);
-              if (installed_0) {
-                setShowInstallHint(false);
-              }
-            });
-            openUrl(CHROME_RECONNECT_URL);
-            break bb22;
-          }
-        case "manage-permissions":
-          {
-            setSelectKey(_temp5);
-            openUrl(CHROME_PERMISSIONS_URL);
-            break bb22;
-          }
-        case "toggle-default":
-          {
-            const newValue = !enabledByDefault;
-            saveGlobalConfig(current => ({
-              ...current,
-              openClaudeInChromeDefaultEnabled: newValue
-            }));
-            setEnabledByDefault(newValue);
-          }
-      }
-    };
-    $[4] = enabledByDefault;
-    $[5] = t4;
-  } else {
-    t4 = $[5];
-  }
-  const handleAction = t4;
-  let options;
-  if ($[6] !== enabledByDefault || $[7] !== isExtensionInstalled) {
-    options = [];
-    const requiresExtensionSuffix = isExtensionInstalled ? "" : " (requires extension)";
-    if (!isExtensionInstalled && !isHomespace) {
-      let t5;
-      if ($[9] === Symbol.for("react.memo_cache_sentinel")) {
-        t5 = {
-          label: "Install Chrome extension",
-          value: "install-extension"
-        };
-        $[9] = t5;
-      } else {
-        t5 = $[9];
-      }
-      options.push(t5);
-    }
-    let t5;
-    if ($[10] === Symbol.for("react.memo_cache_sentinel")) {
-      t5 = <Text>Manage permissions</Text>;
-      $[10] = t5;
-    } else {
-      t5 = $[10];
-    }
-    let t6;
-    if ($[11] !== requiresExtensionSuffix) {
-      t6 = {
-        label: <>{t5}<Text dimColor={true}>{requiresExtensionSuffix}</Text></>,
-        value: "manage-permissions"
-      };
-      $[11] = requiresExtensionSuffix;
-      $[12] = t6;
-    } else {
-      t6 = $[12];
-    }
-    let t7;
-    if ($[13] === Symbol.for("react.memo_cache_sentinel")) {
-      t7 = <Text>Reconnect extension</Text>;
-      $[13] = t7;
-    } else {
-      t7 = $[13];
-    }
-    let t8;
-    if ($[14] !== requiresExtensionSuffix) {
-      t8 = {
-        label: <>{t7}<Text dimColor={true}>{requiresExtensionSuffix}</Text></>,
-        value: "reconnect"
-      };
-      $[14] = requiresExtensionSuffix;
-      $[15] = t8;
-    } else {
-      t8 = $[15];
-    }
-    const t9 = `Enabled by default: ${enabledByDefault ? "Yes" : "No"}`;
-    let t10;
-    if ($[16] !== t9) {
-      t10 = {
-        label: t9,
-        value: "toggle-default"
-      };
-      $[16] = t9;
-      $[17] = t10;
-    } else {
-      t10 = $[17];
-    }
-    options.push(t6, t8, t10);
-    $[6] = enabledByDefault;
-    $[7] = isExtensionInstalled;
-    $[8] = options;
-  } else {
-    options = $[8];
-  }
-  const browserOptions = browsers.map(browser => ({
-    label: <Text>Browser: {browser.browser} ({browser.deviceId.slice(0, 8)}){browser.selected ? " ✓" : ""}</Text>,
-    value: `browser:${browser.deviceId}`
-  }));
-  const handleActionWithBrowsers = action => {
-    if (typeof action === "string" && action.startsWith("browser:")) {
-      void selectConnectedBrowser(action.slice(8)).then(() => onDone()).catch(() => {});
       return;
     }
-    handleAction(action);
-  };
-  const isDisabled = isWSL || true && !isClaudeAISubscriber;
-  let t5;
-  if ($[18] !== onDone) {
-    t5 = () => onDone();
-    $[18] = onDone;
-    $[19] = t5;
-  } else {
-    t5 = $[19];
+    switch (action as MenuAction) {
+      case 'install-extension':
+        setShowInstallHint(true);
+        setMessage('Opening extension installation instructions…');
+        await openInChrome(OPENCLAUDE_CHROME_EXTENSION_README_URL).catch(() => false);
+        setMessage(
+          'Install the extension in Chrome, then choose "Reconnect extension" here.',
+        );
+        void isChromeExtensionInstalled()
+          .then(value => {
+            setInstalled(value);
+            if (value) setShowInstallHint(false);
+          })
+          .catch(() => {});
+        return;
+      case 'reconnect':
+        setBusy(true);
+        setMessage('Re-probing browser sockets and asking the extension to reconnect…');
+        try {
+          const result = await reconnectOpenClaudeInChrome();
+          setBrowsers(result.browsers);
+          setInstalled(result.extensionInstalled);
+          setSelectedDeviceId(getGlobalConfig().openClaudeInChromeSelectedBrowserDeviceId);
+          if (result.reconnectedHosts > 0) setShowInstallHint(false);
+          const parts = [`Reconnected: ${result.browsers.length} browser(s) connected`];
+          if (result.reconnectedHosts > 0) {
+            parts.push(`triggered ${result.reconnectedHosts} host reconnect(s)`);
+          }
+          if (result.selectionCleared) {
+            parts.push('cleared disconnected browser selection');
+          }
+          parts.push(
+            result.extensionInstalled ? 'extension detected' : 'extension not detected',
+          );
+          setMessage(parts.join(' · '));
+        } catch (error) {
+          setMessage(`Reconnect failed: ${String((error as Error)?.message || error)}`);
+        } finally {
+          setBusy(false);
+        }
+        return;
+      case 'manage-permissions':
+        setMessage('Opening extension site permissions and shortcuts…');
+        await openOpenClaudeChromeExtensionPage('options.html').catch(() => false);
+        return;
+      case 'open-status':
+        setMessage('Opening extension connection status page…');
+        await openOpenClaudeChromeExtensionPage('status.html').catch(() => false);
+        return;
+      case 'toggle-default': {
+        const newValue = !enabledByDefault;
+        saveGlobalConfig(current => ({
+          ...current,
+          openClaudeInChromeDefaultEnabled: newValue,
+        }));
+        setEnabledByDefault(newValue);
+        setMessage(`Enabled by default: ${newValue ? 'Yes' : 'No'}`);
+        return;
+      }
+      default:
+        return;
+    }
   }
-  let t6;
-  if ($[20] === Symbol.for("react.memo_cache_sentinel")) {
-    t6 = <Text>OpenClaude in Chrome works with the OpenClaude extension to let you control your browser directly from OpenClaude. Navigate websites, fill forms, capture screenshots, record GIFs, and debug with console logs and network requests.</Text>;
-    $[20] = t6;
-  } else {
-    t6 = $[20];
+
+  if (isWSL) {
+    return (
+      <Dialog title="OpenClaude in Chrome (Beta)" onCancel={() => onDone()} color="chromeYellow">
+        <Box flexDirection="column" gap={1}>
+          <Text color="error">
+            OpenClaude in Chrome is not supported in WSL at this time.
+          </Text>
+          <Text dimColor>
+            Run OpenClaude on a native Windows, macOS, or Linux host instead.
+          </Text>
+        </Box>
+      </Dialog>
+    );
   }
-  let t7;
-  if ($[21] !== isWSL) {
-    t7 = isWSL && <Text color="error">OpenClaude in Chrome is not supported in WSL at this time.</Text>;
-    $[21] = isWSL;
-    $[22] = t7;
-  } else {
-    t7 = $[22];
+
+  const options: OptionWithDescription<string>[] = [];
+  const requiresExtensionSuffix = installed ? '' : ' (requires extension)';
+  if (!installed) {
+    options.push({
+      label: 'Install Chrome extension',
+      value: 'install-extension',
+    });
   }
-  let t8;
-  if ($[23] !== isClaudeAISubscriber) {
-    t8 = true && !isClaudeAISubscriber && <Text color="error">OpenClaude in Chrome requires a claude.ai subscription.</Text>;
-    $[23] = isClaudeAISubscriber;
-    $[24] = t8;
-  } else {
-    t8 = $[24];
-  }
-  let t9;
-  if ($[25] !== handleAction || $[26] !== isConnected || $[27] !== isDisabled || $[28] !== isExtensionInstalled || $[29] !== options || $[30] !== selectKey || $[31] !== showInstallHint) {
-    t9 = !isDisabled && <>{!isHomespace && <Box flexDirection="column"><Text>Status:{" "}{isConnected ? <Text color="success">Enabled</Text> : <Text color="inactive">Disabled</Text>}</Text><Text>Extension:{" "}{isExtensionInstalled ? <Text color="success">Installed</Text> : <Text color="warning">Not detected</Text>}</Text></Box>}<Select key={selectKey} options={[...options, ...browserOptions]} onChange={handleActionWithBrowsers} hideIndexes={true} />{showInstallHint && <Text color="warning">Once installed, select {"\"Reconnect extension\""} to connect.</Text>}<Text><Text dimColor={true}>Usage: </Text><Text>openclaude --chrome</Text><Text dimColor={true}> or </Text><Text>openclaude --no-chrome</Text></Text><Text dimColor={true}>Site-level permissions are inherited from the Chrome extension. Manage permissions in the Chrome extension settings to control which sites Claude can browse, click, and type on.</Text></>;
-    $[25] = handleAction;
-    $[26] = isConnected;
-    $[27] = isDisabled;
-    $[28] = isExtensionInstalled;
-    $[29] = options;
-    $[30] = selectKey;
-    $[31] = showInstallHint;
-    $[32] = t9;
-  } else {
-    t9 = $[32];
-  }
-  let t10;
-  if ($[33] === Symbol.for("react.memo_cache_sentinel")) {
-    t10 = <Text dimColor={true}>Learn more: https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md</Text>;
-    $[33] = t10;
-  } else {
-    t10 = $[33];
-  }
-  let t11;
-  if ($[34] !== t7 || $[35] !== t8 || $[36] !== t9) {
-    t11 = <Box flexDirection="column" gap={1}>{t6}{t7}{t8}{t9}{t10}</Box>;
-    $[34] = t7;
-    $[35] = t8;
-    $[36] = t9;
-    $[37] = t11;
-  } else {
-    t11 = $[37];
-  }
-  let t12;
-  if ($[38] !== t11 || $[39] !== t5) {
-    t12 = <Dialog title="OpenClaude in Chrome (Beta)" onCancel={t5} color="chromeYellow">{t11}</Dialog>;
-    $[38] = t11;
-    $[39] = t5;
-    $[40] = t12;
-  } else {
-    t12 = $[40];
-  }
-  return t12;
+  options.push(
+    {
+      label: (
+        <>
+          <Text>Manage permissions</Text>
+          <Text dimColor={true}>{requiresExtensionSuffix}</Text>
+        </>
+      ),
+      value: 'manage-permissions',
+    },
+    {
+      label: (
+        <>
+          <Text>Reconnect extension</Text>
+          <Text dimColor={true}>{requiresExtensionSuffix}</Text>
+        </>
+      ),
+      value: 'reconnect',
+    },
+    {
+      label: 'Open connection status page',
+      value: 'open-status',
+    },
+    {
+      label: `Enabled by default: ${enabledByDefault ? 'Yes' : 'No'}`,
+      value: 'toggle-default',
+    },
+  );
+
+  const browserOptions: OptionWithDescription<string>[] = browsers.map(browser => ({
+    label: (
+      <Text>
+        Browser: {browser.browser} ({browser.deviceId.slice(0, 8)})
+        {selectedBrowser?.deviceId === browser.deviceId ? ' ✓' : ''}
+      </Text>
+    ),
+    value: `browser:${browser.deviceId}`,
+  }));
+
+  return (
+    <Dialog title="OpenClaude in Chrome (Beta)" onCancel={() => onDone()} color="chromeYellow">
+      <Box flexDirection="column" gap={1}>
+        <Text>
+          OpenClaude in Chrome works with the OpenClaude extension to let you control
+          your browser directly from OpenClaude. Navigate websites, fill forms,
+          capture screenshots, record GIFs, and debug with console logs and network
+          requests.
+        </Text>
+        <Box flexDirection="column">
+          <Text>
+            Status:{' '}
+            {isConnected ? (
+              <Text color="success">Connected</Text>
+            ) : (
+              <Text color="inactive">Not connected</Text>
+            )}
+          </Text>
+          <Text>
+            Extension:{' '}
+            {installed ? (
+              <Text color="success">Detected</Text>
+            ) : (
+              <Text color="warning">Not detected</Text>
+            )}
+          </Text>
+          <Text>
+            Connected browsers: {browsers.length}
+            {browsers.length > 0
+              ? ` (${browsers
+                  .map(browser => `${browser.browser}:${browser.deviceId.slice(0, 8)}`)
+                  .join(', ')})`
+              : ''}
+          </Text>
+          <Text>
+            Selected browser:{' '}
+            {selectedBrowser
+              ? `${selectedBrowser.browser} (${selectedBrowser.deviceId.slice(0, 8)})`
+              : selectedDeviceId
+                ? `${selectedDeviceId.slice(0, 8)} (not connected)`
+                : 'none'}
+          </Text>
+          <Text>Permission mode: {grants.permissionMode}</Text>
+          <Text dimColor={true}>Session read grants: {grants.readGrants}</Text>
+          <Text dimColor={true}>Session action grants: {grants.actionGrants}</Text>
+          <Text dimColor={true}>Session denies: {grants.denies}</Text>
+        </Box>
+        <Select
+          options={[...options, ...browserOptions]}
+          onChange={handleAction}
+          onCancel={() => onDone()}
+          hideIndexes={true}
+          isDisabled={busy}
+        />
+        {message ? <Text color="warning">{message}</Text> : null}
+        {showInstallHint ? (
+          <Text color="warning">
+            Once installed, select "Reconnect extension" to connect.
+          </Text>
+        ) : null}
+        <Text>
+          <Text dimColor={true}>Usage: </Text>
+          <Text>openclaude --chrome</Text>
+          <Text dimColor={true}> or </Text>
+          <Text>openclaude --no-chrome</Text>
+          <Text dimColor={true}>
+            {' '}
+            · Permission mode is changed by the agent via set_permission_mode;
+            site permissions are managed in extension options.
+          </Text>
+        </Text>
+      </Box>
+    </Dialog>
+  );
 }
-function _temp5(k) {
-  return k + 1;
-}
-function _temp4(k_0) {
-  return k_0 + 1;
-}
-function _temp3(k_1) {
-  return k_1 + 1;
-}
-function _temp2(c) {
-  return c.name === OPENCLAUDE_IN_CHROME_MCP_SERVER_NAME;
-}
-function _temp(s) {
-  return s.mcp.clients;
-}
+
 export const call = async function (onDone: (result?: string) => void): Promise<React.ReactNode> {
   const isExtensionInstalled = await isChromeExtensionInstalled();
   const config = getGlobalConfig();
-  const isSubscriber = true;
   const isWSL = env.isWslEnvironment();
   const browsers = await listConnectedBrowsers().catch(() => []);
-  return <OpenClaudeInChromeMenu onDone={onDone} isExtensionInstalled={isExtensionInstalled} configEnabled={config.openClaudeInChromeDefaultEnabled} isClaudeAISubscriber={isSubscriber} isWSL={isWSL} browsers={browsers} />;
+  return (
+    <OpenClaudeInChromeMenu
+      onDone={onDone}
+      isExtensionInstalled={isExtensionInstalled}
+      configEnabled={config.openClaudeInChromeDefaultEnabled}
+      isWSL={isWSL}
+      browsers={browsers}
+      selectedDeviceId={config.openClaudeInChromeSelectedBrowserDeviceId}
+    />
+  );
 };

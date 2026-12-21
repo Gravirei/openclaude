@@ -141,3 +141,64 @@ test('tool file links escape attribute delimiters on initial render and input up
   checkLinks(inserted.at(-1), 1);
   checkLinks(card.querySelector('.tool-body').innerHTML, 1);
 });
+
+test('/chrome posts chrome_command and chrome permission cards render with escape-safe actions', () => {
+  const created = [];
+  const element = () => {
+    const el = {
+      style: {}, listeners: {}, value: '', textContent: '', innerHTML: '', className: '',
+      dataset: {}, scrollHeight: 20,
+      classList: { toggle() {}, add() {}, contains() { return false; } },
+      addEventListener(name, listener) { this.listeners[name] = listener; },
+      appendChild() {},
+      querySelectorAll() { return []; },
+      focus() {},
+    };
+    created.push(el);
+    return el;
+  };
+  const elements = new Map();
+  const sent = [];
+  let receive;
+  const script = renderChatHtml({ nonce: 'test', platform: 'linux' })
+    .match(/<script nonce="test">([\s\S]*?)<\/script>/)[1];
+  vm.runInNewContext(script, {
+    document: {
+      getElementById(id) {
+        if (!elements.has(id)) elements.set(id, element());
+        return elements.get(id);
+      },
+      createElement: element,
+      addEventListener() {},
+      querySelectorAll() { return []; },
+      querySelector() { return null; },
+    },
+    window: { addEventListener(_name, listener) { receive = listener; } },
+    acquireVsCodeApi: () => ({
+      postMessage: message => sent.push(message),
+      getState: () => null,
+    }),
+    requestAnimationFrame: callback => callback(),
+    setInterval() { return 0; },
+    clearInterval() {},
+    setTimeout() { return 0; },
+    clearTimeout() {},
+  });
+  getElementValue('chatInput').value = '/chrome';
+  getElementValue('sendBtn').listeners.click();
+  assert.equal(sent.at(-1).type, 'chrome_command');
+  assert.equal(getElementValue('sendBtn').disabled, undefined);
+
+  receive({ data: { type: 'chrome_permission_request', requestId: 'r1', origin: 'https://a.test', category: 'action', toolName: 'navigate', risk: 'sensitive', actionSummary: 'Open <page>' } });
+  const card = created.find(el => el.className === 'perm-card chrome-perm-card');
+  assert.ok(card);
+  assert.match(card.innerHTML, /https:\/\/a\.test/);
+  assert.match(card.innerHTML, /Open &lt;page&gt;/);
+  assert.match(card.innerHTML, /Sensitive field/);
+  assert.ok(!card.innerHTML.includes('allow_site_persistent'));
+
+  function getElementValue(id) {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  }
+});

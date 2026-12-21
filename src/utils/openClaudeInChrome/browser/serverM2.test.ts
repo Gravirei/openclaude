@@ -94,7 +94,7 @@ describe.skipIf(process.platform === 'win32')('browser MCP server M2 tools', () 
         encodeFrame({
           type: 'identity',
           protocolVersion: BROWSER_PROTOCOL_VERSION,
-          extensionVersion: '0.2.0',
+          extensionVersion: '0.39.0',
           deviceId: options.deviceId,
           browser: options.browser ?? 'chrome',
           capabilities: ['upload'],
@@ -259,7 +259,7 @@ describe.skipIf(process.platform === 'win32')('browser MCP server M2 tools', () 
     ])
     expect(browsers.find(browser => browser.deviceId === 'dev-b')).toMatchObject({
       browser: 'brave',
-      extensionVersion: '0.2.0',
+      extensionVersion: '0.39.0',
       compatible: true,
     })
 

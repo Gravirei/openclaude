@@ -50,11 +50,21 @@ export type BrowserIdentity = {
   capabilities?: string[]
 }
 
+export type SessionState = {
+  permissionMode?: PermissionMode
+  sessionGrants: { read: string[]; action: string[] }
+  sessionDenies: { read: string[]; action: string[] }
+  extensionVersion?: string
+  protocolVersion?: number
+}
+
 export type BrowserInfo = BrowserIdentity & {
   socketPath: string
   selected: boolean
   /** False when the extension did not report the current protocol version. */
   compatible: boolean
+  /** Latest session-owned grants/mode reported by the extension. */
+  sessionState?: SessionState
 }
 
 export type PermissionDecision =

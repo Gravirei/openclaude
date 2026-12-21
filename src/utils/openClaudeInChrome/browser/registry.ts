@@ -1,4 +1,5 @@
 import { BrowserBridgeClient } from './protocol.js'
+import { isExtensionVersionCompatible } from '../extensionVersion.js'
 import { BROWSER_PROTOCOL_VERSION } from './types.js'
 import type {
   BrowserIdentity,
@@ -7,6 +8,7 @@ import type {
   NotificationHandler,
   PermissionDecision,
   PermissionRequestHandler,
+  SessionState,
   ToolResultPayload,
 } from './types.js'
 
@@ -19,6 +21,8 @@ export type BrowserRegistryOptions = {
   onPermissionRequest?: PermissionRequestHandler
   connectTimeoutMs?: number
   identityTimeoutMs?: number
+  /** How long to wait for the optional session_state frame after identity. */
+  sessionStateTimeoutMs?: number
 }
 
 type RegisteredClient = {
@@ -26,6 +30,7 @@ type RegisteredClient = {
   client: BrowserBridgeClient
   identity: BrowserIdentity
   compatible: boolean
+  sessionState: SessionState | null
 }
 
 /**
@@ -114,6 +119,10 @@ export class BrowserRegistry {
         const identity = await client.waitForIdentity(
           this.options.identityTimeoutMs ?? 800,
         )
+        const sessionStateTimeoutMs = this.options.sessionStateTimeoutMs ?? 0
+        const sessionState = sessionStateTimeoutMs
+          ? await client.waitForSessionState(sessionStateTimeoutMs)
+          : client.sessionStateInfo
         if (!client.isConnected) {
           client.close()
           return
@@ -121,13 +130,16 @@ export class BrowserRegistry {
         this.clients.set(path, {
           socketPath: path,
           client,
+          sessionState,
           identity: identity ?? {
             protocolVersion: 0,
             extensionVersion: 'unknown',
             deviceId: `socket:${path}`,
             browser: 'unknown',
           },
-          compatible: identity?.protocolVersion === BROWSER_PROTOCOL_VERSION,
+          compatible:
+            identity?.protocolVersion === BROWSER_PROTOCOL_VERSION &&
+            isExtensionVersionCompatible(identity?.extensionVersion ?? ''),
         })
       }),
     )
@@ -166,6 +178,7 @@ export class BrowserRegistry {
       socketPath: entry.socketPath,
       selected: activeDeviceId === entry.identity.deviceId,
       compatible: entry.compatible,
+      ...(entry.sessionState && { sessionState: entry.sessionState }),
     }
   }
 

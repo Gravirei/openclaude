@@ -617,7 +617,9 @@ export type GlobalConfig = {
 
   // OpenClaude in Chrome settings
   hasCompletedOpenClaudeInChromeOnboarding?: boolean // Whether OpenClaude in Chrome onboarding has been shown
-  openClaudeInChromeDefaultEnabled?: boolean // Whether OpenClaude in Chrome is enabled by default (undefined means platform default)
+  openClaudeInChromeDefaultEnabled?: boolean // Whether OpenClaude in Chrome is enabled by default (undefined means ask on first detected extension)
+  openClaudeInChromeNativeHostInstalled?: boolean // Whether the native messaging host manifest has been installed once
+  openClaudeInChromeInstallPromptDismissed?: boolean // Whether the interactive extension install prompt was dismissed permanently
   cachedChromeExtensionInstalled?: boolean // Cached result of whether Chrome extension is installed
   browserExtensionId?: string // Chrome extension ID allowed to use the OpenClaude native host
   openClaudeInChromeSelectedBrowserDeviceId?: string // Browser device chosen with /chrome or select_browser
@@ -855,6 +857,8 @@ export const GLOBAL_CONFIG_KEYS = [
   'agentPushNotifEnabled',
   'respectGitignore',
   'openClaudeInChromeDefaultEnabled',
+  'openClaudeInChromeNativeHostInstalled',
+  'openClaudeInChromeInstallPromptDismissed',
   'hasCompletedOpenClaudeInChromeOnboarding',
   'browserExtensionId',
   'openClaudeInChromeSelectedBrowserDeviceId',

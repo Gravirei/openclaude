@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildPermissionControlResult } = require('./permissionResponse');
+const { buildPermissionControlResult, buildChromePermissionControlResult } = require('./permissionResponse');
 
 test('buildPermissionControlResult allow includes behavior and updatedInput', () => {
   const input = { file_path: 'C:\\project\\foo.txt', old_string: 'a', new_string: 'b' };
@@ -38,5 +38,26 @@ test('buildPermissionControlResult deny uses deny behavior', () => {
     behavior: 'deny',
     message: 'User denied permission',
     toolUseID: 'toolu_789',
+  });
+});
+
+test('buildChromePermissionControlResult returns chrome site decisions', () => {
+  assert.deepEqual(buildChromePermissionControlResult('allow_once'), {
+    decision: 'allow_once',
+  });
+  assert.deepEqual(buildChromePermissionControlResult('allow_site_session'), {
+    decision: 'allow_site_session',
+  });
+  assert.deepEqual(buildChromePermissionControlResult('allow_site_persistent'), {
+    decision: 'allow_site_persistent',
+  });
+  assert.deepEqual(buildChromePermissionControlResult('deny'), {
+    decision: 'deny',
+  });
+  assert.deepEqual(buildChromePermissionControlResult('allow-session'), {
+    decision: 'allow_once',
+  });
+  assert.deepEqual(buildChromePermissionControlResult('something-unknown'), {
+    decision: 'deny',
   });
 });

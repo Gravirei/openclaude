@@ -271,3 +271,37 @@ test('renderControlCenterHtml escapes hostile text and title values', () => {
   assert.doesNotMatch(html, /<script>workspace\(\)<\/script>/);
   assert.doesNotMatch(html, /<img src=x onerror="boom\(\)">/);
 });
+
+test('buildChromeMenuItems reports connection, selected browser, and shared settings', () => {
+  const { buildChromeMenuItems } = loadExtension();
+  const items = buildChromeMenuItems({
+    enabled: true,
+    config: { openClaudeInChromeSelectedBrowserDeviceId: 'device-12345678' },
+    browsers: [
+      {
+        identity: {
+          deviceId: 'device-12345678',
+          browser: 'chrome',
+          extensionVersion: '0.39.0',
+        },
+        sessionState: {
+          permissionMode: 'ask',
+          sessionGrants: { read: ['https://a.test'], action: [] },
+          sessionDenies: { read: [], action: [] },
+        },
+      },
+    ],
+  });
+  const byAction = Object.fromEntries(items.map(item => [item.action, item]));
+  assert.equal(byAction.status.label, 'Connected: 1 browser(s)');
+  assert.match(byAction.status.description, /chrome · device-1 · v0\.39\.0/);
+  assert.match(byAction.status.description, /https:\/\/a\.test/);
+  assert.equal(byAction.toggle.label, 'Enabled by default: Yes');
+  assert.match(byAction.browser.label, /\(device-1\)/);
+  assert.ok(byAction.reconnect);
+  assert.ok(byAction.install);
+  assert.ok(byAction['status-page']);
+  const empty = buildChromeMenuItems({ enabled: false, config: {}, browsers: [] });
+  assert.equal(empty.find(item => item.action === 'status').label, 'Not connected');
+  assert.equal(empty.find(item => item.action === 'toggle').label, 'Enabled by default: No');
+});

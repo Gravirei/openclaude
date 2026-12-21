@@ -49,7 +49,7 @@ describe.skipIf(process.platform === 'win32')('BrowserRegistry', () => {
         encodeFrame({
           type: 'identity',
           protocolVersion,
-          extensionVersion: '0.1.0',
+          extensionVersion: '0.39.0',
           deviceId,
           browser,
         }),

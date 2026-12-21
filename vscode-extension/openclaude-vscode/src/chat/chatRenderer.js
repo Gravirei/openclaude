@@ -422,6 +422,16 @@ function renderChatHtml({ nonce, platform }) {
       border-color: rgba(232,184,107,0.4);
       color: var(--oc-text-dim);
     }
+    .perm-warning {
+      font-size: 12px;
+      color: var(--oc-warning);
+      margin-bottom: 8px;
+    }
+    .perm-card.chrome-perm-card {
+      border-color: rgba(240,148,100,0.4);
+      background: rgba(240,148,100,0.07);
+    }
+    .perm-card.chrome-perm-card .perm-actions { flex-wrap: wrap; }
     .perm-btn:hover { filter: brightness(1.15); }
 
     /* ── Status pill ── */
@@ -636,7 +646,7 @@ function renderChatHtml({ nonce, platform }) {
   </div>
 
   <div class="input-area">
-    <textarea id="chatInput" placeholder="Message OpenClaude..." rows="1"></textarea>
+    <textarea id="chatInput" placeholder="Message OpenClaude... (@browser for Chrome, /chrome for settings)" rows="1"></textarea>
     <button class="send-btn" id="sendBtn" title="Send message">&#x27A4;</button>
   </div>
 
@@ -1023,6 +1033,50 @@ function renderChatHtml({ nonce, platform }) {
     scrollToBottom();
   }
 
+  function appendChromePermissionCard(perm) {
+    hideWelcome();
+    const risk = String(perm.risk || '');
+    const oneTimeOnly = risk.startsWith('high-risk:') || risk === 'sensitive' || risk === 'plan';
+    let warning = '';
+    if (risk.startsWith('high-risk:')) {
+      const label = risk.slice('high-risk:'.length) || 'configured';
+      warning = 'High-risk site (' + label + '): each action requires a fresh confirmation and is never saved.';
+    } else if (risk === 'sensitive') {
+      warning = 'Sensitive field: one-time confirmation is required and is never saved.';
+    } else if (risk === 'plan') {
+      warning = 'Plan mode asks for approval on GIF recording, new tabs, and session-tab creation.';
+    }
+    const categoryLabel = perm.category === 'read' ? 'Site read access' : 'Interactive action';
+    const el = document.createElement('div');
+    el.className = 'perm-card chrome-perm-card';
+    el.dataset.requestId = perm.requestId || '';
+    el.innerHTML =
+      '<div class="perm-title">Chrome site permission: ' + escapeForMd(perm.toolName || 'browser') + '</div>' +
+      '<div class="perm-desc">' + categoryLabel + ' · ' + escapeForMd(perm.origin || 'this browser') + '</div>' +
+      (perm.actionSummary ? '<div class="perm-desc">' + escapeForMd(perm.actionSummary) + '</div>' : '') +
+      (warning ? '<div class="perm-warning">' + escapeForMd(warning) + '</div>' : '') +
+      '<div class="perm-actions">' +
+        '<button class="perm-btn allow" data-action="allow_once">Allow once</button>' +
+        (!oneTimeOnly ? '<button class="perm-btn allow-session" data-action="allow_site_session">Allow on this site (session)</button>' : '') +
+        (!oneTimeOnly ? '<button class="perm-btn allow-session" data-action="allow_site_persistent">Always allow on this site</button>' : '') +
+        '<button class="perm-btn deny" data-action="deny">Decline</button>' +
+      '</div>';
+    el.querySelectorAll('.perm-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        vscode.postMessage({
+          type: 'permission_response',
+          requestId: perm.requestId,
+          toolUseId: null,
+          action: btn.dataset.action,
+        });
+        el.querySelectorAll('.perm-btn').forEach(b => { b.disabled = true; b.style.opacity = '0.4'; });
+        btn.style.opacity = '1';
+      });
+    });
+    messagesEl.appendChild(el);
+    scrollToBottom();
+  }
+
   function appendStatusMessage(text) {
     const el = document.createElement('div');
     el.className = 'msg-status';
@@ -1116,6 +1170,12 @@ function renderChatHtml({ nonce, platform }) {
   function sendMessage() {
     const text = inputEl.value.trim();
     if (!text || isStreaming) return;
+    if (text.toLowerCase() === '/chrome') {
+      vscode.postMessage({ type: 'chrome_command' });
+      inputEl.value = '';
+      autoResizeInput();
+      return;
+    }
     appendUserMessage(text);
     vscode.postMessage({ type: 'send_message', text });
     inputEl.value = '';
@@ -1235,6 +1295,10 @@ function renderChatHtml({ nonce, platform }) {
 
       case 'permission_request':
         appendPermissionCard(msg);
+        break;
+
+      case 'chrome_permission_request':
+        appendChromePermissionCard(msg);
         break;
 
       case 'status':

@@ -122,7 +122,7 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
         encodeFrame({
           type: 'identity',
           protocolVersion: BROWSER_PROTOCOL_VERSION,
-          extensionVersion: '0.1.0',
+          extensionVersion: '0.39.0',
           deviceId: 'dev-1',
           browser: 'chrome',
           capabilities: ['upload'],
@@ -136,6 +136,20 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
       expect(identity.type).toBe('identity')
       expect(identity.deviceId).toBe('dev-1')
       expect(identity.protocolVersion).toBe(BROWSER_PROTOCOL_VERSION)
+
+      // Session state is broadcast and cached for replay to new clients.
+      child.stdin!.write(
+        encodeFrame({
+          type: 'session_state',
+          permissionMode: 'ask',
+          sessionGrants: { read: ['https://example.test'], action: [] },
+          sessionDenies: { read: [], action: [] },
+        }),
+      )
+      expect(await mcpReader.next(1_000)).toMatchObject({
+        type: 'session_state',
+        sessionGrants: { read: ['https://example.test'], action: [] },
+      })
 
       // MCP client -> native host tool request.
       socket.write(
@@ -249,6 +263,10 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
       }
       expect(replayed.type).toBe('identity')
       expect(replayed.deviceId).toBe('dev-1')
+      expect(await secondReader.next(1_000)).toMatchObject({
+        type: 'session_state',
+        sessionGrants: { read: ['https://example.test'], action: [] },
+      })
       secondSocket.destroy()
       await new Promise(resolve => setTimeout(resolve, 50))
       socket.write(
@@ -260,6 +278,14 @@ describe.skipIf(process.platform === 'win32')('native messaging host', () => {
       } while (nextFrame.type === 'mcp_connected')
       expect(nextFrame.type).toBe('tool_request')
       expect(nextFrame.requestId).toBe(43)
+
+      // Explicit reconnect control is forwarded to Chrome.
+      socket.write(encodeFrame({ type: 'reconnect' }))
+      let reconnectFrame: Record<string, unknown>
+      do {
+        reconnectFrame = (await chromeReader.next()) as Record<string, unknown>
+      } while (reconnectFrame.type !== 'reconnect')
+      expect(reconnectFrame.type).toBe('reconnect')
 
       socket.destroy()
       let disconnected: Record<string, unknown>

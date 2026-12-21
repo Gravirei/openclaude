@@ -6,7 +6,14 @@
 const vscode = require('vscode');
 const crypto = require('crypto');
 const { ProcessManager } = require('./processManager');
-const { buildPermissionControlResult } = require('./permissionResponse');
+const {
+  buildPermissionControlResult,
+  buildChromePermissionControlResult,
+} = require('./permissionResponse');
+const {
+  isChromeDefaultEnabled,
+  parseBrowserMention,
+} = require('./chromeConfig');
 const { toViewModel } = require('./messageParser');
 const { renderChatHtml } = require('./chatRenderer');
 const { isAssistantMessage, isStreamEvent,
@@ -33,7 +40,8 @@ function getLaunchConfig() {
   if (shimEnabled) env.OPENCLAUDE_USE_OPENAI = '1';
   const folders = vscode.workspace.workspaceFolders;
   const cwd = folders && folders.length > 0 ? folders[0].uri.fsPath : undefined;
-  return { command, cwd, env, permissionMode };
+  const chromeEnabled = isChromeDefaultEnabled();
+  return { command, cwd, env, permissionMode, chromeEnabled };
 }
 
 class ChatController {
@@ -54,7 +62,8 @@ class ChatController {
     this._thinkingTokens = 0;
     this._thinkingStartTime = null;
     this._currentBlockType = null;
-    /** @type {Map<string, { input: Record<string, unknown>, permissionSuggestions: unknown[], toolUseId: string | null }>} */
+    this._chromeActive = false;
+    /** @type {Map<string, { kind?: 'tool' | 'chrome', input?: Record<string, unknown>, permissionSuggestions?: unknown[], toolUseId?: string | null }>} */
     this._pendingPermissions = new Map();
 
     this._onDidChangeState = new vscode.EventEmitter();
@@ -98,7 +107,11 @@ class ChatController {
     }
     this._currentSessionId = opts.sessionId || this._currentSessionId || null;
 
-    const { command, cwd, env, permissionMode } = getLaunchConfig();
+    const { command, cwd, env, permissionMode, chromeEnabled } = getLaunchConfig();
+    const extraArgs = [...(opts.extraArgs || [])];
+    if (chromeEnabled && !extraArgs.includes('--chrome') && !extraArgs.includes('--no-chrome')) {
+      extraArgs.push('--chrome');
+    }
 
     const generation = this._startGeneration;
     const resumeTarget = opts.sessionId
@@ -107,6 +120,9 @@ class ChatController {
     // A stop or another selection can arrive while resolving the transcript.
     if (generation !== this._startGeneration) return;
 
+    this._chromeActive = extraArgs.includes('--chrome') || extraArgs.includes('--no-chrome')
+      ? extraArgs.includes('--chrome')
+      : chromeEnabled;
     this._process = new ProcessManager({
       command,
       cwd,
@@ -116,7 +132,7 @@ class ChatController {
       continueSession: opts.continueSession || false,
       model: opts.model,
       permissionMode,
-      extraArgs: opts.extraArgs || [],
+      extraArgs,
     });
 
     this._readyResolve = null;
@@ -166,6 +182,7 @@ class ChatController {
       this._process.dispose();
       this._process = null;
     }
+    this._chromeActive = false;
     this._pendingPermissions.clear();
   }
 
@@ -178,15 +195,26 @@ class ChatController {
   }
 
   async sendMessage(text) {
-    // Reuse a pending restart so simultaneous sends retain both messages.
-    // A stop or a new selection cancels sends waiting on the old startup.
-    const pending = this._pendingStart || ((!this._process || !this._process.running)
-      ? this.startSession({ sessionId: this._currentSessionId || undefined })
-      : null);
-    const generation = this._startGeneration;
-    if (pending) await pending;
-    if (generation !== this._startGeneration) return;
-    await this._doSend(text);
+    const parsed = parseBrowserMention(text);
+    const prompt = parsed.text;
+    // @browser forces a Chrome-enabled session. If a session is already running
+    // without --chrome, restart it with the mention applied before sending.
+    if (parsed.mentioned && !this._chromeActive) {
+      await this.startSession({
+        sessionId: this._currentSessionId || undefined,
+        extraArgs: ['--chrome'],
+      });
+    } else {
+      // Reuse a pending restart so simultaneous sends retain both messages.
+      // A stop or a new selection cancels sends waiting on the old startup.
+      const pending = this._pendingStart || ((!this._process || !this._process.running)
+        ? this.startSession({ sessionId: this._currentSessionId || undefined })
+        : null);
+      const generation = this._startGeneration;
+      if (pending) await pending;
+      if (generation !== this._startGeneration) return;
+    }
+    await this._doSend(prompt);
   }
 
   async _doSend(text) {
@@ -231,11 +259,16 @@ class ChatController {
     if (!this._process) return;
     const pending = this._pendingPermissions.get(requestId);
     this._pendingPermissions.delete(requestId);
-    const result = buildPermissionControlResult(action, {
-      input: pending?.input,
-      toolUseId: toolUseId || pending?.toolUseId || null,
-      permissionSuggestions: pending?.permissionSuggestions,
-    });
+    let result;
+    if (pending?.kind === 'chrome') {
+      result = buildChromePermissionControlResult(action);
+    } else {
+      result = buildPermissionControlResult(action, {
+        input: pending?.input,
+        toolUseId: toolUseId || pending?.toolUseId || null,
+        permissionSuggestions: pending?.permissionSuggestions,
+      });
+    }
     try {
       this._process.sendControlResponse(requestId, result);
     } catch (err) {
@@ -263,8 +296,23 @@ class ChatController {
     // Control request (permission prompt) — check EARLY before other handlers
     if (msg.type === 'control_request' || isControlRequest(msg)) {
       const req = msg.request || {};
-      const { toolDisplayName, parseToolInput } = require('./messageParser');
       const requestId = msg.request_id;
+      if (req.subtype === 'chrome_permission') {
+        if (requestId) {
+          this._pendingPermissions.set(requestId, { kind: 'chrome' });
+        }
+        this._broadcast({
+          type: 'chrome_permission_request',
+          requestId,
+          origin: req.origin || 'this browser',
+          category: req.category === 'read' ? 'read' : 'action',
+          toolName: req.tool_name || 'browser',
+          risk: req.risk || '',
+          actionSummary: req.action_summary || '',
+        });
+        return;
+      }
+      const { toolDisplayName, parseToolInput } = require('./messageParser');
       const toolInput =
         req.input && typeof req.input === 'object' && !Array.isArray(req.input)
           ? req.input
@@ -557,6 +605,9 @@ class OpenClaudeChatViewProvider {
         case 'permission_response':
           this._chatController.sendPermissionResponse(msg.requestId, msg.action, msg.toolUseId);
           break;
+        case 'chrome_command':
+          await vscode.commands.executeCommand('openclaude.chrome');
+          break;
         case 'copy_code':
           if (msg.text) await vscode.env.clipboard.writeText(msg.text);
           break;
@@ -672,6 +723,9 @@ class OpenClaudeChatPanelManager {
           break;
         case 'permission_response':
           this._chatController.sendPermissionResponse(msg.requestId, msg.action, msg.toolUseId);
+          break;
+        case 'chrome_command':
+          await vscode.commands.executeCommand('openclaude.chrome');
           break;
         case 'copy_code':
           if (msg.text) await vscode.env.clipboard.writeText(msg.text);

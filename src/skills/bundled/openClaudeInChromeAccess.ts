@@ -15,8 +15,12 @@ export function shouldEnableOpenClaudeInChromeSkill(options?: {
 
 function defaultShouldAutoEnableOpenClaudeInChrome(): boolean {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { getChromeFlagOverride } = require(
+    '../../bootstrap/state.js',
+  ) as typeof import('../../bootstrap/state.js')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { shouldAutoEnableOpenClaudeInChrome } = require(
     '../../utils/openClaudeInChrome/setup.js',
   ) as typeof import('../../utils/openClaudeInChrome/setup.js')
-  return shouldAutoEnableOpenClaudeInChrome()
+  return shouldAutoEnableOpenClaudeInChrome(getChromeFlagOverride())
 }

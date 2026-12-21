@@ -47,6 +47,7 @@ const PAGE_TOOLS = new Set([
 
 let nativePort = null
 let reconnectTimer = null
+let reconnectAttempts = 0
 let connectedOnce = false
 let requestCounter = 0
 let permissionMode = 'ask'
@@ -108,18 +109,50 @@ async function sendIdentity() {
       browser: detectBrowserName(),
       capabilities: ['upload'],
     })
+    sendSessionState()
   } catch (error) {
     log('failed to send identity:', String(error))
   }
 }
 
+function sessionStateSnapshot() {
+  return {
+    type: 'session_state',
+    permissionMode,
+    sessionGrants: {
+      read: [...sessionPermissions.read.grants],
+      action: [...sessionPermissions.action.grants],
+    },
+    sessionDenies: {
+      read: [...sessionPermissions.read.denies],
+      action: [...sessionPermissions.action.denies],
+    },
+    extensionVersion: chrome.runtime.getManifest?.().version || '0.0.0',
+    protocolVersion: PROTOCOL_VERSION,
+  }
+}
+
+function sendSessionState() {
+  if (!nativePort) return
+  try {
+    nativePort.postMessage(sessionStateSnapshot())
+  } catch {
+    // Port closed; reconnect path will resend state.
+  }
+}
+
 function connectNative() {
   try {
-    nativePort = chrome.runtime.connectNative(NATIVE_HOST)
+    const port = chrome.runtime.connectNative(NATIVE_HOST)
+    nativePort = port
     connectedOnce = true
     log('connected to native host')
-    nativePort.onMessage.addListener(onNativeMessage)
-    nativePort.onDisconnect.addListener(() => {
+    port.onMessage.addListener(message => {
+      reconnectAttempts = 0
+      onNativeMessage(message)
+    })
+    port.onDisconnect.addListener(() => {
+      if (nativePort !== port) return
       nativePort = null
       log('native host disconnected:', chrome.runtime.lastError?.message || '')
       clearSessionPermissionState()
@@ -132,12 +165,31 @@ function connectNative() {
   }
 }
 
+function reconnectNativeNow() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+  reconnectAttempts = 0
+  const previous = nativePort
+  nativePort = null
+  clearSessionPermissionState()
+  try {
+    previous?.disconnect?.()
+  } catch {
+    // Ignore disconnect errors from a stale port.
+  }
+  connectNative()
+}
+
 function scheduleReconnect() {
   if (reconnectTimer) return
+  const delay = Math.min(3000 * 2 ** reconnectAttempts, 30_000)
+  reconnectAttempts = Math.min(reconnectAttempts + 1, 4)
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null
     connectNative()
-  }, 3000)
+  }, delay)
 }
 
 if (!connectedOnce) connectNative()
@@ -1035,6 +1087,10 @@ async function onNativeMessage(message) {
     case 'permission_response':
       handlePermissionResponse(message)
       return
+    case 'reconnect':
+      log('received reconnect request')
+      reconnectNativeNow()
+      return
     case 'session_reset':
       log('received session reset')
       clearSessionPermissionState()
@@ -1144,6 +1200,7 @@ function clearSessionPermissionState() {
     sessionPermissions[category].grants.clear()
     sessionPermissions[category].denies.clear()
   }
+  sendSessionState()
 }
 
 function requestExtensionPermission(request) {
@@ -1276,6 +1333,7 @@ async function ensureSitePermission({
   })
   if (decision === 'deny_site_session') {
     if (normalizedOrigin) state.denies.add(normalizedOrigin)
+    sendSessionState()
     throw permissionDeniedError(
       normalizedOrigin,
       category,
@@ -1292,7 +1350,10 @@ async function ensureSitePermission({
     )
   }
   if (decision === 'allow_site_session') {
-    if (!oneTimeOnly && normalizedOrigin) state.grants.add(normalizedOrigin)
+    if (!oneTimeOnly && normalizedOrigin) {
+      state.grants.add(normalizedOrigin)
+      sendSessionState()
+    }
     return
   }
   if (decision === 'allow_site_persistent') {
@@ -1698,6 +1759,7 @@ async function handleTool(method, rawParams) {
     }
     case 'set_permission_mode': {
       permissionMode = String(params.mode || 'ask')
+      sendSessionState()
       return `Permission mode set to ${permissionMode}`
     }
     default:
@@ -1752,7 +1814,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true
   }
   if (message?.type === 'openclaude_status') {
-    sendResponse({ connected: Boolean(nativePort) })
+    const manifest = chrome.runtime.getManifest?.() || {}
+    sendResponse({
+      connected: Boolean(nativePort),
+      extensionVersion: manifest.version || '0.0.0',
+      protocolVersion: PROTOCOL_VERSION,
+      permissionMode,
+      sessionGrants: sessionStateSnapshot().sessionGrants,
+      sessionDenies: sessionStateSnapshot().sessionDenies,
+      permissions: Array.isArray(manifest.permissions)
+        ? manifest.permissions
+        : [],
+    })
+    return true
+  }
+  if (message?.type === 'openclaude_reconnect') {
+    reconnectNativeNow()
+    sendResponse({ ok: true, connected: Boolean(nativePort) })
     return true
   }
   return false

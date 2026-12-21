@@ -43,4 +43,28 @@ function buildPermissionControlResult(action, ctx = {}) {
   return result;
 }
 
-module.exports = { buildPermissionControlResult };
+const CHROME_PERMISSION_DECISIONS = new Set([
+  'allow_once',
+  'allow_site_session',
+  'allow_site_persistent',
+  'deny',
+  'deny_site_session',
+]);
+
+function normalizeChromePermissionDecision(action) {
+  if (CHROME_PERMISSION_DECISIONS.has(action)) return action;
+  if (action === 'allow' || action === 'allow-session') return 'allow_once';
+  if (action === 'allow-persistent') return 'allow_site_persistent';
+  if (action === 'deny-session') return 'deny_site_session';
+  return 'deny';
+}
+
+function buildChromePermissionControlResult(action) {
+  return { decision: normalizeChromePermissionDecision(action) };
+}
+
+module.exports = {
+  buildPermissionControlResult,
+  buildChromePermissionControlResult,
+  normalizeChromePermissionDecision,
+};

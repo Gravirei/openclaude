@@ -1,11 +1,12 @@
 import { Text } from '../ink.js'
+import { OPENCLAUDE_CHROME_EXTENSION_README_URL } from '../utils/openClaudeInChrome/constants.js'
 import {
   isChromeExtensionInstalled,
   shouldEnableOpenClaudeInChrome,
 } from '../utils/openClaudeInChrome/setup.js'
 import { useStartupNotification } from './notifs/useStartupNotification.js'
 
-const EXTENSION_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md'
+const EXTENSION_URL = OPENCLAUDE_CHROME_EXTENSION_README_URL
 
 function getChromeFlag(): boolean | undefined {
   if (process.argv.includes('--chrome')) return true
@@ -27,7 +28,8 @@ async function checkExtension() {
       key: 'openclaude-chrome-extension-not-detected',
       jsx: (
         <Text color="warning">
-          OpenClaude in Chrome extension not detected · {EXTENSION_URL}
+          OpenClaude in Chrome extension not detected · /chrome to reconfigure ·{' '}
+          {EXTENSION_URL}
         </Text>
       ),
       priority: 'immediate' as const,

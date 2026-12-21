@@ -74,7 +74,7 @@ describe.skipIf(process.platform === 'win32')('BrowserBridgeClient', () => {
     onConnection?: (socket: import('node:net').Socket) => void,
     identity: Record<string, unknown> = {
       protocolVersion: BROWSER_PROTOCOL_VERSION,
-      extensionVersion: '0.1.0',
+      extensionVersion: '0.39.0',
       deviceId: 'test-device',
       browser: 'chrome',
     },
@@ -207,6 +207,50 @@ describe.skipIf(process.platform === 'win32')('BrowserBridgeClient', () => {
     client.close()
   })
 
+  test('rejects older extension versions even with a matching protocol', async () => {
+    const socketPath = await startHost(undefined, undefined, {
+      protocolVersion: BROWSER_PROTOCOL_VERSION,
+      extensionVersion: '0.38.0',
+      deviceId: 'old-version-device',
+      browser: 'chrome',
+    })
+    const client = new BrowserBridgeClient([socketPath], logger)
+    await expect(client.call('navigate', {})).rejects.toThrow(
+      'older than required',
+    )
+    client.close()
+  })
+
+  test('records session_state frames from the extension', async () => {
+    let hostSocket: import('node:net').Socket | null = null
+    const socketPath = await startHost(undefined, socket => {
+      hostSocket = socket
+    })
+    const client = new BrowserBridgeClient([socketPath], logger)
+    expect(await client.connect()).toBe(true)
+    await client.waitForIdentity(500)
+    hostSocket!.write(
+      encodeFrame({
+        type: 'session_state',
+        permissionMode: 'follow_a_plan',
+        sessionGrants: { read: ['https://a.test'], action: [] },
+        sessionDenies: { read: [], action: ['https://b.test'] },
+        extensionVersion: '0.39.0',
+        protocolVersion: BROWSER_PROTOCOL_VERSION,
+      }),
+    )
+    const state = await client.waitForSessionState(500)
+    expect(state).toEqual({
+      permissionMode: 'follow_a_plan',
+      sessionGrants: { read: ['https://a.test'], action: [] },
+      sessionDenies: { read: [], action: ['https://b.test'] },
+      extensionVersion: '0.39.0',
+      protocolVersion: BROWSER_PROTOCOL_VERSION,
+    })
+    expect(client.sessionStateInfo).toEqual(state)
+    client.close()
+  })
+
   test('uploads blobs in chunks and waits for extension acks', async () => {
     dir = mkdtempSync(join(tmpdir(), 'openclaude-browser-upload-'))
     const socketPath = join(dir, 'host.sock')
@@ -217,7 +261,7 @@ describe.skipIf(process.platform === 'win32')('BrowserBridgeClient', () => {
         encodeFrame({
           type: 'identity',
           protocolVersion: BROWSER_PROTOCOL_VERSION,
-          extensionVersion: '0.1.0',
+          extensionVersion: '0.39.0',
           deviceId: 'upload-device',
           browser: 'chrome',
         }),
@@ -290,7 +334,7 @@ describe.skipIf(process.platform === 'win32')('BrowserBridgeClient', () => {
         encodeFrame({
           type: 'identity',
           protocolVersion: BROWSER_PROTOCOL_VERSION,
-          extensionVersion: '0.1.0',
+          extensionVersion: '0.39.0',
           deviceId: 'error-device',
           browser: 'chrome',
         }),
@@ -346,7 +390,7 @@ describe.skipIf(process.platform === 'win32')('BrowserBridgeClient', () => {
         encodeFrame({
           type: 'identity',
           protocolVersion: BROWSER_PROTOCOL_VERSION,
-          extensionVersion: '0.1.0',
+          extensionVersion: '0.39.0',
           deviceId: 'upload-device',
           browser: 'chrome',
         }),

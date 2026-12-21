@@ -1178,6 +1178,26 @@ describe('extension background M2 integration', () => {
     )
     expect(accepted).toBe(true)
     expect(called).toBe(true)
-    expect(response).toEqual({ connected: true })
+    expect(response).toMatchObject({
+      connected: true,
+      protocolVersion: 2,
+      permissionMode: 'ask',
+      sessionGrants: { read: [], action: [] },
+      sessionDenies: { read: [], action: [] },
+    })
+    expect(Array.isArray((response as { permissions?: unknown }).permissions)).toBe(
+      true,
+    )
+
+    const reconnectResponse: { value?: unknown } = {}
+    const reconnectAccepted = runtimeListener(
+      { type: 'openclaude_reconnect' },
+      { id: 'test-extension-id' },
+      value => {
+        reconnectResponse.value = value
+      },
+    )
+    expect(reconnectAccepted).toBe(true)
+    expect(reconnectResponse.value).toMatchObject({ ok: true })
   })
 })

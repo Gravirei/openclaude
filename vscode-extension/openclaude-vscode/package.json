@@ -21,6 +21,7 @@
     "onCommand:openclaude.openControlCenter",
     "onCommand:openclaude.newChat",
     "onCommand:openclaude.openChat",
+    "onCommand:openclaude.chrome",
     "onCommand:openclaude.resumeSession",
     "onCommand:openclaude.abortChat",
     "onCommand:openclaude.setAzureApiKey",
@@ -80,6 +81,11 @@
       {
         "command": "openclaude.openChat",
         "title": "OpenClaude: Open Chat Panel",
+        "category": "OpenClaude"
+      },
+      {
+        "command": "openclaude.chrome",
+        "title": "OpenClaude: OpenClaude in Chrome Settings",
         "category": "OpenClaude"
       },
       {

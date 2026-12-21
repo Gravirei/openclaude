@@ -132,7 +132,9 @@ import { getActiveAgentsFromList, getAgentDefinitionsWithOverrides, isBuiltInAge
 import type { LogOption } from './types/logs.js';
 import type { Message as MessageType } from './types/message.js';
 import { assertMinVersion } from './utils/autoUpdater.js';
-import { setupOpenClaudeInChrome, shouldAutoEnableOpenClaudeInChrome, shouldEnableOpenClaudeInChrome, waitForOpenClaudeInChromeSetup } from './utils/openClaudeInChrome/setup.js';
+import { setupOpenClaudeInChrome, shouldAutoEnableOpenClaudeInChrome, shouldEnableOpenClaudeInChrome, shouldPromptForOpenClaudeInChromeStartup, waitForOpenClaudeInChromeSetup } from './utils/openClaudeInChrome/setup.js';
+import { isChromeExtensionInstalled } from './utils/openClaudeInChrome/setup.js';
+import { env } from './utils/env.js';
 import { mergeOpenClaudeInChromeStartupConfig, resolveOpenClaudeInChromeStartupMode } from './utils/openClaudeInChrome/startup.js';
 import { getContextWindowForModel } from './utils/context.js';
 import { loadConversationForResume } from './utils/conversationRecovery.js';
@@ -1540,15 +1542,28 @@ async function run(): Promise<CommanderCommand> {
     };
     // Store the explicit CLI flag so teammates can inherit it
     setChromeFlagOverride(chromeOpts.chrome);
+    const chromeUnsupportedWsl = env.isWslEnvironment();
+    if (chromeUnsupportedWsl && chromeOpts.chrome === true) {
+      process.stderr.write('Warning: OpenClaude in Chrome is not supported in WSL at this time; ignoring --chrome.\n');
+    }
+    const chromeStartupPromptPending =
+      !chromeUnsupportedWsl &&
+      shouldPromptForOpenClaudeInChromeStartup(chromeOpts.chrome);
     const openClaudeInChromeStartupMode = resolveOpenClaudeInChromeStartupMode({
-      explicitEnabled: shouldEnableOpenClaudeInChrome(chromeOpts.chrome),
-      autoEnabled: shouldAutoEnableOpenClaudeInChrome(),
+      explicitEnabled: !chromeUnsupportedWsl && shouldEnableOpenClaudeInChrome(chromeOpts.chrome),
+      autoEnabled: chromeUnsupportedWsl || chromeStartupPromptPending ? false : shouldAutoEnableOpenClaudeInChrome(chromeOpts.chrome),
       // Browser automation is a first-party feature; it does not require a
       // claude.ai subscription. Explicit flags and config opt-outs are handled
       // by shouldEnableOpenClaudeInChrome / shouldAutoEnableOpenClaudeInChrome.
       hasOpenClaudeInChromeAccess: true
     });
     const enableOpenClaudeInChrome = openClaudeInChromeStartupMode === 'explicit';
+    if (openClaudeInChromeStartupMode === 'explicit' && isNonInteractiveSession) {
+      const chromeExtensionInstalled = await isChromeExtensionInstalled().catch(() => false);
+      if (!chromeExtensionInstalled) {
+        process.stderr.write('Warning: OpenClaude in Chrome extension not detected. Install the OpenClaude in Chrome extension and reload Chrome before using browser tools (see extension/openclaude-chrome/README.md).\n');
+      }
+    }
     if (openClaudeInChromeStartupMode === 'explicit') {
       const platform = getPlatform();
       try {
@@ -2252,6 +2267,40 @@ async function run(): Promise<CommanderCommand> {
         );
         const { printStartupScreen } = await import('./components/StartupScreen.js');
         printStartupScreen(options.model, { detailsOnly: true });
+      }
+      if (process.exitCode === undefined && chromeStartupPromptPending) {
+        const chromeExtensionInstalled = await isChromeExtensionInstalled().catch(() => false);
+        if (chromeExtensionInstalled) {
+          const {
+            OpenClaudeInChromeStartupPrompt
+          } = await import('./components/OpenClaudeInChromeStartupPrompt.js');
+          const enableChromeThisSession = await showSetupDialog<boolean>(root, done => <OpenClaudeInChromeStartupPrompt onDone={done} />);
+          if (enableChromeThisSession && !doesEnterpriseMcpConfigExist()) {
+            try {
+              const startupConfig = mergeOpenClaudeInChromeStartupConfig({
+                mode: 'explicit',
+                setupResult: setupOpenClaudeInChrome(),
+                dynamicMcpConfig,
+                appendSystemPrompt,
+                hasWebBrowserTool: feature('WEB_BROWSER_TOOL') && typeof Bun !== 'undefined' && 'WebView' in Bun
+              });
+              dynamicMcpConfig = startupConfig.dynamicMcpConfig;
+              allowedTools.push(...startupConfig.allowedTools);
+              appendSystemPrompt = startupConfig.appendSystemPrompt;
+            } catch (error) {
+              logForDebugging(`[OpenClaude in Chrome] Error (startup prompt): ${error}`);
+            }
+          }
+        }
+      }
+      if (process.exitCode === undefined && enableOpenClaudeInChrome && !getGlobalConfig().openClaudeInChromeInstallPromptDismissed) {
+        const chromeExtensionInstalled = await isChromeExtensionInstalled().catch(() => false);
+        if (!chromeExtensionInstalled) {
+          const {
+            OpenClaudeInChromeInstallPrompt
+          } = await import('./components/OpenClaudeInChromeInstallPrompt.js');
+          await showSetupDialog(root, done => <OpenClaudeInChromeInstallPrompt onDone={done} />);
+        }
       }
       if (process.exitCode === undefined) {
         await configureCodeModeForInteractiveSession(root);

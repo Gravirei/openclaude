@@ -1,10 +1,15 @@
 import type { Dirent } from 'fs'
 import { readdir, readFile } from 'fs/promises'
 import { homedir } from 'os'
-import { join } from 'path'
+import { isAbsolute, join } from 'path'
 import { isFsInaccessible } from '../errors.js'
+import {
+  OPENCLAUDE_CHROME_EXTENSION_ID_DEFAULT,
+  OPENCLAUDE_CHROME_EXTENSION_ID_ENV,
+  OPENCLAUDE_CHROME_EXTENSION_README_URL,
+} from './constants.js'
 
-export const CHROME_EXTENSION_URL = 'https://github.com/Twigpine/openclaude/blob/main/extension/openclaude-chrome/README.md'
+export const CHROME_EXTENSION_URL = OPENCLAUDE_CHROME_EXTENSION_README_URL
 
 /**
  * Packed installs are found by manifest name, which also covers registered
@@ -149,7 +154,7 @@ export async function detectExtensionInstallationPortable(
   browser: ChromiumBrowser | null
 }> {
   const explicitId =
-    configuredExtensionId ?? process.env.OPENCLAUDE_CHROME_EXTENSION_ID
+    configuredExtensionId ?? process.env[OPENCLAUDE_CHROME_EXTENSION_ID_ENV]
   if (explicitId) {
     log?.(
       `[OpenClaude in Chrome] Treating configured extension ID ${explicitId} as installed`,
@@ -162,74 +167,107 @@ export async function detectExtensionInstallationPortable(
     return { isInstalled: false, browser: null }
   }
 
-  const extensionIds: string[] = []
-  const openClaudeId = await findOpenClaudeExtensionId(browserPaths, log)
-  if (openClaudeId) extensionIds.push(openClaudeId)
-
-  // Check each browser for the extension
-  for (const { browser, path: browserBasePath } of browserPaths) {
-    let browserProfileEntries: Dirent[] = []
-
-    try {
-      browserProfileEntries = await readdir(browserBasePath, {
-        withFileTypes: true,
-      })
-    } catch (e) {
-      // Browser not installed or path doesn't exist, continue to next browser
-      if (isFsInaccessible(e)) continue
-      throw e
-    }
-
-    const profileDirs = browserProfileEntries
-      .filter(entry => entry.isDirectory())
-      .filter(
-        entry => entry.name === 'Default' || entry.name.startsWith('Profile '),
-      )
-      .map(entry => entry.name)
-
-    if (profileDirs.length > 0) {
-      log?.(
-        `[OpenClaude in Chrome] Found ${browser} profiles: ${profileDirs.join(', ')}`,
-      )
-    }
-
-    // Check each profile for any of the extension IDs
-    for (const profile of profileDirs) {
-      for (const extensionId of extensionIds) {
-        const extensionPath = join(
-          browserBasePath,
-          profile,
-          'Extensions',
-          extensionId,
-        )
-
-        try {
-          await readdir(extensionPath)
-          log?.(
-            `[OpenClaude in Chrome] Extension ${extensionId} found in ${browser} ${profile}`,
-          )
-          return { isInstalled: true, browser }
-        } catch {
-          // Extension not found in this profile, continue checking
-        }
-      }
-    }
+  const detected = await findOpenClaudeExtension(browserPaths, log)
+  if (detected) {
+    log?.(
+      `[OpenClaude in Chrome] Extension ${detected.id} found in ${detected.browser}`,
+    )
+    return { isInstalled: true, browser: detected.browser }
   }
 
   log?.(`[OpenClaude in Chrome] Extension not found in any browser`)
   return { isInstalled: false, browser: null }
 }
 
-/**
- * Find the ID of an installed OpenClaude in Chrome extension by reading the
- * manifest name in every browser profile. This works for unpacked development
- * installs, whose generated IDs cannot be hardcoded in the native host
- * manifest. An explicit `browserExtensionId` config value takes precedence.
- */
-export async function findOpenClaudeExtensionId(
-  browserPaths: BrowserPath[],
+type DetectedExtension = {
+  id: string
+  browser: ChromiumBrowser
+}
+
+function isOpenClaudeManifest(manifest: {
+  name?: unknown
+  short_name?: unknown
+}): boolean {
+  return (
+    manifest.name === 'OpenClaude in Chrome' ||
+    manifest.short_name === 'OpenClaude'
+  )
+}
+
+async function readPreferencesExtensions(
+  profileDir: string,
+): Promise<Record<string, unknown>> {
+  const settings: Record<string, unknown> = {}
+  for (const filename of ['Secure Preferences', 'Preferences']) {
+    try {
+      const raw = await readFile(join(profileDir, filename), 'utf8')
+      const parsed = JSON.parse(raw) as {
+        extensions?: { settings?: Record<string, unknown> }
+      }
+      const entries = parsed?.extensions?.settings
+      if (entries && typeof entries === 'object') {
+        Object.assign(settings, entries)
+      }
+    } catch {
+      // Missing/unreadable preferences file — try the next source.
+    }
+  }
+  return settings
+}
+
+async function manifestAtPath(
+  extensionPath: unknown,
+): Promise<{ name?: unknown; short_name?: unknown } | null> {
+  if (typeof extensionPath !== 'string' || !extensionPath) return null
+  try {
+    const raw = await readFile(join(extensionPath, 'manifest.json'), 'utf8')
+    return JSON.parse(raw) as { name?: unknown; short_name?: unknown }
+  } catch {
+    return null
+  }
+}
+
+async function findExtensionInPreferences(
+  profileDir: string,
   log?: Logger,
 ): Promise<string | null> {
+  const settings = await readPreferencesExtensions(profileDir)
+  for (const [id, value] of Object.entries(settings)) {
+    if (!value || typeof value !== 'object') continue
+    const entry = value as {
+      path?: unknown
+      manifest?: { name?: unknown; short_name?: unknown }
+    }
+    if (
+      id === OPENCLAUDE_CHROME_EXTENSION_ID_DEFAULT ||
+      (entry.manifest && isOpenClaudeManifest(entry.manifest))
+    ) {
+      log?.(`[OpenClaude in Chrome] Found extension ${id} in Preferences`)
+      return id
+    }
+    // Unpacked entries may omit the embedded manifest; read the manifest from
+    // the recorded unpacked path (relative paths resolve under the profile).
+    const manifest =
+      (await manifestAtPath(entry.path)) ??
+      (typeof entry.path === 'string' &&
+      entry.path &&
+      !isAbsolute(entry.path)
+        ? await manifestAtPath(join(profileDir, entry.path))
+        : null)
+    if (manifest && isOpenClaudeManifest(manifest)) {
+      log?.(
+        `[OpenClaude in Chrome] Found unpacked extension ${id} in Preferences path`,
+      )
+      return id
+    }
+  }
+  return null
+}
+
+async function findOpenClaudeExtension(
+  browserPaths: BrowserPath[],
+  log?: Logger,
+): Promise<DetectedExtension | null> {
   for (const { browser, path: browserBasePath } of browserPaths) {
     let profileEntries: Dirent[] = []
     try {
@@ -247,7 +285,13 @@ export async function findOpenClaudeExtensionId(
       .map(entry => entry.name)
 
     for (const profile of profiles) {
-      const extensionsRoot = join(browserBasePath, profile, 'Extensions')
+      const profileDir = join(browserBasePath, profile)
+      const prefId = await findExtensionInPreferences(profileDir, log)
+      if (prefId) {
+        return { id: prefId, browser }
+      }
+
+      const extensionsRoot = join(profileDir, 'Extensions')
       let extensionIds: Dirent[] = []
       try {
         extensionIds = await readdir(extensionsRoot, { withFileTypes: true })
@@ -271,17 +315,14 @@ export async function findOpenClaudeExtensionId(
           try {
             const raw = await readFile(manifestPath, 'utf8')
             const manifest = JSON.parse(raw) as {
-              name?: string
-              short_name?: string
+              name?: unknown
+              short_name?: unknown
             }
-            if (
-              manifest.name === 'OpenClaude in Chrome' ||
-              manifest.short_name === 'OpenClaude'
-            ) {
+            if (isOpenClaudeManifest(manifest)) {
               log?.(
                 `[OpenClaude in Chrome] Found extension ${entry.name} in ${browser} ${profile}`,
               )
-              return entry.name
+              return { id: entry.name, browser }
             }
           } catch {
             // Not our extension, or unreadable manifest.
@@ -291,6 +332,19 @@ export async function findOpenClaudeExtensionId(
     }
   }
   return null
+}
+
+/**
+ * Find the ID of an installed OpenClaude in Chrome extension by scanning
+ * Chrome profile Preferences/Secure Preferences and every Extensions directory.
+ * An explicit `browserExtensionId` config value takes precedence.
+ */
+export async function findOpenClaudeExtensionId(
+  browserPaths: BrowserPath[],
+  log?: Logger,
+): Promise<string | null> {
+  const detected = await findOpenClaudeExtension(browserPaths, log)
+  return detected?.id ?? null
 }
 
 /**

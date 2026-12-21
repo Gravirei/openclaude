@@ -1,8 +1,8 @@
 # Plan: Independent "OpenClaude in Chrome" (option 2)
 
-Status: **implemented through M0–M3 on this branch** (see
+Status: **implemented through M4 on this branch** (see
 `docs/architecture/openclaude-in-chrome-full-integration-plan.md` for the
-milestone breakdown; M4–M5 pending).
+milestone breakdown; M5 verification/release pending).
 
 Branch: `feat/openclaude-in-chrome`, based on `upstream/main` at `d70d40a1` (canonical
 latest main; the fork's `main` is stale/divergent and was not used as the base).

@@ -2,7 +2,8 @@
   "manifest_version": 3,
   "name": "OpenClaude in Chrome",
   "short_name": "OpenClaude",
-  "version": "0.1.0",
+  "version": "0.39.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0PCclaxFWrsr5mblSvTYUx5sK7tuVoe6vUEJooXI/xuiiL3uwNYuHfXv3IYcGtzcu3Xv54Dk2vBIJfTqkQxkSTXBffSRLxuHepOabBjjZm8nNehydTwQffNQpPdYi/mGrD3Ugz2kHK7k1VOyRBLM9yzhGgmWmrvKFNVl49M+wFPERpe+NMaSO9Kx9NETBJI/lH4UAJoX01oUUGcjj30IhGJSVDILqBEu7bhetwVBeGbg1hxyjdWcmOAwA2IcOQsMKCdxOTUcnS+eFhUyrRxdRP0rCfylUL5mm7H3tGAlr+T4wCXSsdtGlY107hwhRboK+MxEYJlxce0+gWDNna4TwwIDAQAB",
   "description": "Lets OpenClaude automate your real Chrome tabs with per-site permissions.",
   "permissions": [
     "nativeMessaging",

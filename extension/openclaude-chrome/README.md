@@ -6,21 +6,102 @@ browser side of the independent implementation described in
 
 ## Install (developer mode)
 
+The manifest pins a fixed public key, so every unpacked or packaged build has
+the stable extension ID:
+
+```text
+nalmapldajbieakehplbphdcbncecpin
+```
+
+The CLI trusts this pinned ID automatically (and also allows env/config
+overrides and a detected unpacked ID in the native-host manifest).
+
 1. Open `chrome://extensions`, enable **Developer mode**.
-2. Choose **Load unpacked** and select this directory.
-3. Open `chrome://extensions` again and copy the extension's ID
-   (e.g. `abcdefghijklmnopabcdefghijklmnop`).
-4. Tell OpenClaude the ID so the native host manifest allows it:
+2. Choose **Load unpacked** and select this directory
+   (`extension/openclaude-chrome`).
+3. Start OpenClaude with `openclaude --chrome` (or enable it from `/chrome`).
+   This writes the native-host manifest for the pinned extension ID.
+4. Open the extension's **Status & reconnect** page (`status.html`) or popup
+   and click **Reconnect** after reloading the extension. Check the popup: it
+   should say **Connected to OpenClaude** and show the extension version.
 
-   ```bash
-   export OPENCLAUDE_CHROME_EXTENSION_ID=<your extension ID>
-   openclaude --chrome
-   ```
+To build a distributable zip with the manifest version synced to
+`package.json`:
 
-   Or persist it in `~/.openclaude.json` as `browserExtensionId`.
+```bash
+bun run build:extension
+# dist/openclaude-chrome-<version>.zip + sha256 checksum
+```
 
-5. Reload Chrome once after the native host manifest is installed. Check the
-   extension popup: it should say **Connected to OpenClaude**.
+The build validates `manifest.json` (MV3, pinned key), runs `node --check` on
+every extension script, and can be pointed at another output directory with
+`--out-dir`.
+
+If you have an older Anthropic/`comb...` extension or a local build with the
+old path-derived ID, uninstall or disable that extension; OpenClaude leaves
+existing foreign manifests untouched and the native host does not trust them.
+To use a custom extension ID instead, set `OPENCLAUDE_CHROME_EXTENSION_ID` or
+`browserExtensionId` in `~/.openclaude.json`; the native-host manifest will
+include both IDs.
+
+### CLI flags and config
+
+- `--chrome` enables the integration for this session (full Chrome system
+  prompt + browser tools).
+- `--no-chrome` disables it for this session without changing saved config.
+- `OPENCLAUDE_ENABLE_CFC=1` enables and `=0` disables (takes precedence over
+  config, below `--chrome` / `--no-chrome`).
+- `openClaudeInChromeDefaultEnabled` in `~/.openclaude.json` is `true`,
+  `false`, or unset. When unset and interactive with the extension detected,
+  OpenClaude shows a first-run startup prompt and persists your answer.
+- `browserExtensionId`: optional custom extension ID.
+- `openClaudeInChromeSelectedBrowserDeviceId`: last browser selected with
+  `/chrome` or `select_browser`.
+- `openClaudeInChromeNativeHostInstalled` / `openClaudeInChromeInstallPromptDismissed`:
+  internal first-install and install-prompt state.
+
+In interactive sessions `--chrome` (or config enabled) shows an install prompt
+when the extension is not detected; it opens the setup instructions, polls
+detection, and continues when the extension appears. Choose **Don't ask
+again** to persist dismissal. Non-interactive `--print` sessions do not prompt
+and print guidance instead.
+
+### VS Code extension
+
+In the VS Code chat panel, include `@browser` in a prompt to start/switch that
+chat session to `--chrome` and forward the task with the mention removed.
+Type `/chrome` (or run **OpenClaude: OpenClaude in Chrome Settings**) to view
+connection/version/session status, toggle the shared enabled-by-default
+setting, reconnect, and pick a connected browser. Chrome site consent prompts
+appear as chat cards with allow-once, allow-site-session, allow-site-persistent
+(unless one-time only), and decline actions.
+
+### Platforms and browsers
+
+- Supported: Chrome and Edge (official baseline).
+- Best effort: Brave, Arc, Vivaldi, Chromium, Opera (same Chromium native
+  host locations; not all combinations are manually tested).
+- Unsupported: WSL. `/chrome` shows a clear unsupported message and `--chrome`
+  is ignored with a warning on WSL; run OpenClaude on a native host instead.
+
+## Permissions and debugging
+
+The manifest requests `nativeMessaging`, `tabs`, `activeTab`, `scripting`,
+`storage`, `debugger`, and `tabGroups` as needed. The `debugger`
+permission is the big one: Chrome shows the **"debugging this browser"
+infobar** while OpenClaude is attached to a tab, and the extension uses CDP so
+clicks/types are trusted and accessibility snapshots, screenshots,
+console/network capture, frames, and shadow DOM work. Tools detach on tab
+close, idle timeout, `/clear`/`session_reset`, or CLI disconnect; when the
+debugger cannot attach (for example DevTools is already open), page tools fall
+back to the content script, where console/network capture only covers the
+current page lifetime.
+
+Use the extension's **Status & reconnect** page (`status.html`, linked from the
+popup and options page) to see native-host connection, extension/protocol
+version, permission mode, session grants/denies, and manifest permissions. The
+CLI requires extension version `0.39.0` or newer and protocol version `2`; an
+older extension is rejected with an upgrade/reload message.
 
 ## Permissions
 
@@ -171,6 +252,18 @@ close, idle timeout, `session_reset`, and when the CLI disconnects. When the
 debugger cannot attach (for example because DevTools is already open on the
 tab), page tools fall back to the content script; console/network capture in
 that fallback covers only the current page lifetime.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Extension popup says **Not connected** | Start OpenClaude with `--chrome`, make sure the native-host manifest exists (`openclaude --chrome` writes it), then click **Reconnect** on `status.html` or reload the extension. |
+| Tool calls return `BROWSER_DISCONNECTED` | No native host socket is reachable. Run `/chrome` → **Reconnect extension**; confirm the extension is installed for the pinned or configured ID. |
+| `Extension version ... is older than required` | Run `bun run build:extension` and reload the unpacked extension (or update the packaged build); the minimum is `0.39.0` / protocol `2`. |
+| Extension not detected after install | Reload Chrome after the native-host manifest is written. Check `OPENCLAUDE_CHROME_EXTENSION_ID` / `browserExtensionId` if using a custom ID; remove old Anthropic/`comb...` builds. |
+| `/chrome` says unsupported in WSL | Run OpenClaude on native Windows, macOS, or Linux; WSL is intentionally disabled. |
+| Site consent prompt never appears / actions denied | Print and headless sessions auto-deny unknown sites; add the origin in extension **Site permissions** options or run interactively. High-risk/sensitive/plan prompts are one-time only. |
+| `chrome-extension://` status page does not open | Open `chrome://extensions` → OpenClaude in Chrome → **Extension options** / details; the CLI falls back to this README when the browser cannot open extension pages. |
 
 ## Sending prompts
 

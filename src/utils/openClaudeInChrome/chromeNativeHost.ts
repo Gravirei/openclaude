@@ -106,6 +106,7 @@ const CLIENT_CONTROL_TYPES = new Set([
   'upload_complete',
   'session_reset',
   'select_browser',
+  'reconnect',
 ])
 
 type McpClient = {
@@ -121,6 +122,7 @@ class ChromeNativeHost {
   private running = false
   private socketPath: string | null = null
   private extensionIdentity: Record<string, unknown> | null = null
+  private extensionSessionState: Record<string, unknown> | null = null
   private lastToolRequestClientId: number | null = null
 
   private sendToMcpClient(
@@ -363,6 +365,7 @@ class ChromeNativeHost {
 
       case 'identity': {
         this.extensionIdentity = message
+        this.extensionSessionState = null
         log('Received extension identity handshake')
         this.broadcastToMcpClients(message)
         break
@@ -384,7 +387,12 @@ class ChromeNativeHost {
         break
       }
 
-      case 'session_state':
+      case 'session_state': {
+        this.extensionSessionState = message
+        this.broadcastToMcpClients(message)
+        break
+      }
+
       case 'upload_ack':
       case 'upload_result':
       case 'error': {
@@ -425,8 +433,12 @@ class ChromeNativeHost {
     )
 
     // Replay the extension identity if it already handshaked.
-    if (this.extensionIdentity) {
-      const data = Buffer.from(jsonStringify(this.extensionIdentity), 'utf-8')
+    const replayFrames = [
+      this.extensionIdentity,
+      this.extensionSessionState,
+    ].filter((frame): frame is Record<string, unknown> => frame !== null)
+    for (const frame of replayFrames) {
+      const data = Buffer.from(jsonStringify(frame), 'utf-8')
       const lengthBuffer = Buffer.alloc(4)
       lengthBuffer.writeUInt32LE(data.length, 0)
       try {

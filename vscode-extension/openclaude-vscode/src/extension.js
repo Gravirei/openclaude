@@ -15,6 +15,15 @@ const { buildControlCenterViewModel } = require('./presentation');
 const { ChatController, OpenClaudeChatViewProvider, OpenClaudeChatPanelManager } = require('./chat/chatProvider');
 const { SessionManager } = require('./chat/sessionManager');
 const { DiffContentProvider, SCHEME: DIFF_SCHEME } = require('./chat/diffController');
+const {
+  EXTENSION_README_URL,
+  getChromeExtensionPageUrl,
+  isChromeDefaultEnabled,
+  readGlobalConfig,
+  summarizeChromeSessionState,
+  updateGlobalConfig,
+} = require('./chat/chromeConfig');
+const { listConnectedBrowsers, reconnectChrome } = require('./chat/chromeBridge');
 
 const OPENCLAUDE_REPO_URL = 'https://github.com/Twigpine/openclaude';
 const OPENCLAUDE_SETUP_URL = 'https://github.com/Twigpine/openclaude/blob/main/README.md#quick-start';
@@ -492,6 +501,128 @@ async function launchOpenClaude(options = {}) {
   const terminal = vscode.window.createTerminal(terminalOptions);
   terminal.show(true);
   terminal.sendText(launchCommand, true);
+}
+
+function buildChromeMenuItems({ browsers = [], config = {}, enabled = false } = {}) {
+  const selectedId = config.openClaudeInChromeSelectedBrowserDeviceId;
+  const selected =
+    browsers.find(browser => browser?.identity?.deviceId === selectedId) ||
+    browsers[0] ||
+    null;
+  const statusLabel = browsers.length
+    ? `Connected: ${browsers.length} browser(s)`
+    : 'Not connected';
+  const statusDetail = selected?.identity
+    ? `${selected.identity.browser || 'browser'} · ${String(selected.identity.deviceId || '').slice(0, 8)} · v${selected.identity.extensionVersion || 'unknown'} · ${summarizeChromeSessionState(selected.sessionState)}`
+    : 'Start OpenClaude with --chrome, then click Reconnect extension.';
+  return [
+    {
+      label: statusLabel,
+      description: statusDetail,
+      action: 'status',
+    },
+    {
+      label: `Enabled by default: ${enabled ? 'Yes' : 'No'}`,
+      description: 'Shared with the CLI global config (openClaudeInChromeDefaultEnabled)',
+      action: 'toggle',
+    },
+    {
+      label: 'Reconnect extension',
+      description: 'Re-probe native host sockets and ask the extension to reconnect',
+      action: 'reconnect',
+    },
+    {
+      label: `Choose browser${selectedId ? ` (${String(selectedId).slice(0, 8)})` : ''}`,
+      description: browsers.length
+        ? browsers
+            .map(
+              browser =>
+                `${browser.identity?.browser || 'browser'}:${String(browser.identity?.deviceId || '').slice(0, 8)}`,
+            )
+            .join(', ')
+        : 'No connected browsers',
+      action: 'browser',
+    },
+    {
+      label: 'Install extension instructions',
+      description: 'Open the OpenClaude in Chrome extension README',
+      action: 'install',
+    },
+    {
+      label: 'Open extension status page',
+      description: getChromeExtensionPageUrl('status.html', { config }),
+      action: 'status-page',
+    },
+  ];
+}
+
+async function openChromeSettingsDialog() {
+  for (;;) {
+    let browsers = [];
+    try {
+      browsers = await listConnectedBrowsers();
+    } catch {
+      browsers = [];
+    }
+    const config = readGlobalConfig();
+    const enabled = isChromeDefaultEnabled({ config });
+    const items = buildChromeMenuItems({ browsers, config, enabled });
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder: 'OpenClaude in Chrome',
+    });
+    if (!picked) return;
+    if (picked.action === 'status') continue;
+    if (picked.action === 'toggle') {
+      updateGlobalConfig(current => ({
+        ...current,
+        openClaudeInChromeDefaultEnabled: !enabled,
+      }));
+      continue;
+    }
+    if (picked.action === 'reconnect') {
+      const result = await reconnectChrome();
+      await vscode.window.showInformationMessage(
+        `OpenClaude in Chrome reconnect: ${result.browsers.length} browser(s) connected${result.reconnectedHosts ? ` · ${result.reconnectedHosts} host reconnect(s)` : ''}`,
+      );
+      continue;
+    }
+    if (picked.action === 'browser') {
+      if (browsers.length === 0) {
+        await vscode.window.showWarningMessage(
+          'No connected browsers. Start OpenClaude with --chrome and click Reconnect extension.',
+        );
+        continue;
+      }
+      const browserPick = await vscode.window.showQuickPick(
+        browsers.map(browser => ({
+          label: `${browser.identity?.browser || 'browser'} (${String(browser.identity?.deviceId || '').slice(0, 8)})`,
+          description: `v${browser.identity?.extensionVersion || 'unknown'} · ${summarizeChromeSessionState(browser.sessionState)}`,
+          deviceId: browser.identity?.deviceId,
+        })),
+        { placeHolder: 'Select a connected browser' },
+      );
+      if (browserPick?.deviceId) {
+        updateGlobalConfig(current => ({
+          ...current,
+          openClaudeInChromeSelectedBrowserDeviceId: browserPick.deviceId,
+        }));
+        await vscode.window.showInformationMessage(
+          `OpenClaude in Chrome browser selected: ${browserPick.label}`,
+        );
+      }
+      continue;
+    }
+    if (picked.action === 'install') {
+      await vscode.env.openExternal(vscode.Uri.parse(EXTENSION_README_URL));
+      return;
+    }
+    if (picked.action === 'status-page') {
+      await vscode.env.openExternal(
+        vscode.Uri.parse(getChromeExtensionPageUrl('status.html', { config })),
+      );
+      return;
+    }
+  }
 }
 
 async function openWorkspaceProfile() {
@@ -1318,6 +1449,13 @@ function activate(context) {
     chatPanelManager.openPanel();
   });
 
+  const chromeCommand = vscode.commands.registerCommand(
+    'openclaude.chrome',
+    async () => {
+      await openChromeSettingsDialog();
+    },
+  );
+
   const resumeSessionCommand = vscode.commands.registerCommand('openclaude.resumeSession', async () => {
     const sessions = await sessionManager.listSessions();
     if (sessions.length === 0) {
@@ -1386,6 +1524,7 @@ function activate(context) {
     // new chat
     newChatCommand,
     openChatCommand,
+    chromeCommand,
     resumeSessionCommand,
     abortChatCommand,
     setAzureApiKeyCommand,
@@ -1430,6 +1569,7 @@ module.exports = {
   OpenClaudeControlCenterProvider,
   renderControlCenterHtml,
   resolveLaunchTargets,
+  buildChromeMenuItems,
   ChatController,
   OpenClaudeChatViewProvider,
   OpenClaudeChatPanelManager,

@@ -655,6 +655,20 @@ export async function runHeadless(
     installStreamJsonStdoutGuard()
   }
 
+  if (
+    options.outputFormat === 'stream-json' &&
+    typeof inputPrompt !== 'string'
+  ) {
+    const {
+      registerOpenClaudeInChromePermissionHandler,
+    } = await import('src/utils/openClaudeInChrome/permissionBroker.js')
+    const unregisterChromePermission =
+      registerOpenClaudeInChromePermissionHandler(request =>
+        structuredIO.requestChromePermission(request),
+      )
+    registerCleanup(() => unregisterChromePermission())
+  }
+
   let streamJsonDrainStarted = false
   const emitStructuredHeartbeat = createHeadlessHeartbeatStructuredEmitter(
     structuredIO,
