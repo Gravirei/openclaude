@@ -41,6 +41,7 @@ import { join, posix, win32 } from 'node:path'
 import { execaSync } from 'execa'
 
 import { renderWrapperScript } from '../src/utils/openClaudeInChrome/launch.js'
+import { OPENCLAUDE_CHROME_EXTENSION_ID_DEFAULT } from '../src/utils/openClaudeInChrome/constants.js'
 import {
   validateInstallHygieneFields,
   validateRuntimeDependencyContract,
@@ -507,7 +508,11 @@ export function checkInstalledChromeEntrypoint(
         LOCALAPPDATA: join(home, 'AppData', 'Local'),
         OPENCLAUDE_DEBUG_LOG_LEVEL: 'debug',
         OPENCLAUDE_CONFIG_DIR: setupConfigDir,
-        OPENCLAUDE_SKIP_CHROME_NATIVE_HOST_REGISTRATION: '1',
+        // Windows writes HKCU registry keys, so keep the sandbox clean there
+        // and only verify manifest/path registration on POSIX (temp HOME).
+        ...(IS_WINDOWS && {
+          OPENCLAUDE_SKIP_CHROME_NATIVE_HOST_REGISTRATION: '1',
+        }),
       },
       timeout: 2 * 60 * 1000,
     },
@@ -547,10 +552,175 @@ export function checkInstalledChromeEntrypoint(
       'installed bundle setup generates Chrome targets for the global launcher',
     )
   }
+  if (!IS_WINDOWS) {
+    checkInstalledChromeRegistration(
+      setupConfigDir,
+      home,
+      wrapperPath,
+      problems,
+      reporter,
+    )
+  }
 }
 
 function binPath(prefix: string): string {
   return IS_WINDOWS ? join(prefix, 'openclaude.cmd') : join(prefix, 'bin', 'openclaude')
+}
+
+const NATIVE_HOST_IDENTIFIER = 'com.openclaude.browser_extension'
+const NATIVE_HOST_MANIFEST_NAME = `${NATIVE_HOST_IDENTIFIER}.json`
+
+// Mirrors the browser native-messaging directories installed by setup.ts
+// (CHROMIUM_BROWSERS.*.nativeMessagingPath in common.ts).
+const CHROME_NATIVE_MESSAGING_DIRS: Record<'linux' | 'darwin', string[][]> = {
+  linux: [
+    ['.config', 'google-chrome', 'NativeMessagingHosts'],
+    ['.config', 'BraveSoftware', 'Brave-Browser', 'NativeMessagingHosts'],
+    ['.config', 'microsoft-edge', 'NativeMessagingHosts'],
+    ['.config', 'chromium', 'NativeMessagingHosts'],
+    ['.config', 'vivaldi', 'NativeMessagingHosts'],
+    ['.config', 'opera', 'NativeMessagingHosts'],
+  ],
+  darwin: [
+    ['Library', 'Application Support', 'Google', 'Chrome', 'NativeMessagingHosts'],
+    [
+      'Library',
+      'Application Support',
+      'BraveSoftware',
+      'Brave-Browser',
+      'NativeMessagingHosts',
+    ],
+    ['Library', 'Application Support', 'Arc', 'User Data', 'NativeMessagingHosts'],
+    ['Library', 'Application Support', 'Microsoft Edge', 'NativeMessagingHosts'],
+    ['Library', 'Application Support', 'Chromium', 'NativeMessagingHosts'],
+    ['Library', 'Application Support', 'Vivaldi', 'NativeMessagingHosts'],
+    [
+      'Library',
+      'Application Support',
+      'com.operasoftware.Opera',
+      'NativeMessagingHosts',
+    ],
+  ],
+}
+
+export function getExpectedChromeNativeMessagingDirs({
+  home,
+  platform = process.platform === 'darwin' ? 'darwin' : 'linux',
+}: {
+  home: string
+  platform?: 'linux' | 'darwin'
+}): string[] {
+  return CHROME_NATIVE_MESSAGING_DIRS[platform].map(parts =>
+    join(home, ...parts),
+  )
+}
+
+export function getInstalledChromeRegistrationProblems({
+  home,
+  configDir,
+  wrapperPath,
+  platform = process.platform === 'darwin' ? 'darwin' : 'linux',
+  pathExists = existsSync,
+  readFile = (path: string) => readFileSync(path, 'utf8'),
+}: {
+  home: string
+  configDir: string
+  wrapperPath: string
+  platform?: 'linux' | 'darwin'
+  pathExists?: (path: string) => boolean
+  readFile?: (path: string) => string
+}): string[] {
+  const problems: string[] = []
+  const configPath = join(configDir, '.openclaude.json')
+  if (!pathExists(configPath)) {
+    problems.push(
+      `installed CLI Chrome setup wrote no first-install marker at ${configPath}`,
+    )
+  } else {
+    try {
+      const config = JSON.parse(readFile(configPath)) as {
+        openClaudeInChromeNativeHostInstalled?: unknown
+      }
+      if (config.openClaudeInChromeNativeHostInstalled !== true) {
+        problems.push(
+          'installed CLI Chrome setup did not persist openClaudeInChromeNativeHostInstalled',
+        )
+      }
+    } catch (error) {
+      problems.push(
+        `installed CLI Chrome config is not valid JSON: ${(error as Error).message}`,
+      )
+    }
+  }
+
+  const expectedOrigin = `chrome-extension://${OPENCLAUDE_CHROME_EXTENSION_ID_DEFAULT}/`
+  for (const dir of getExpectedChromeNativeMessagingDirs({ home, platform })) {
+    const manifestPath = join(dir, NATIVE_HOST_MANIFEST_NAME)
+    if (!pathExists(manifestPath)) {
+      problems.push(`Chrome native-host manifest missing at ${manifestPath}`)
+      continue
+    }
+    try {
+      const manifest = JSON.parse(readFile(manifestPath)) as {
+        name?: unknown
+        type?: unknown
+        path?: unknown
+        allowed_origins?: unknown
+      }
+      if (manifest.name !== NATIVE_HOST_IDENTIFIER) {
+        problems.push(
+          `Chrome native-host manifest at ${manifestPath} has name ${String(manifest.name)}`,
+        )
+      }
+      if (manifest.type !== 'stdio') {
+        problems.push(
+          `Chrome native-host manifest at ${manifestPath} is not stdio`,
+        )
+      }
+      if (
+        typeof manifest.path !== 'string' ||
+        !pathsMatch(manifest.path, wrapperPath, 'posix')
+      ) {
+        problems.push(
+          `Chrome native-host manifest at ${manifestPath} does not point at the wrapper`,
+        )
+      }
+      if (
+        !Array.isArray(manifest.allowed_origins) ||
+        !manifest.allowed_origins.includes(expectedOrigin)
+      ) {
+        problems.push(
+          `Chrome native-host manifest at ${manifestPath} does not allow the pinned extension ID`,
+        )
+      }
+    } catch (error) {
+      problems.push(
+        `Chrome native-host manifest at ${manifestPath} is not valid JSON: ${(error as Error).message}`,
+      )
+    }
+  }
+  return problems
+}
+
+function checkInstalledChromeRegistration(
+  setupConfigDir: string,
+  home: string,
+  wrapperPath: string,
+  setupProblems: string[],
+  reporter: VerificationReporter,
+): void {
+  const problems = getInstalledChromeRegistrationProblems({
+    home,
+    configDir: setupConfigDir,
+    wrapperPath,
+    platform: process.platform === 'darwin' ? 'darwin' : 'linux',
+  })
+  for (const problem of problems) reporter.fail(problem)
+  if (problems.length === 0 && setupProblems.length === 0) {
+    reporter.pass(
+      'installed CLI Chrome setup registered the pinned native host and marker',
+    )
+  }
 }
 
 function runBin(
@@ -678,8 +848,14 @@ function packWorkingTree(work: string): string {
     console.error(`❌ npm pack failed: ${stderr}`)
     process.exit(1)
   }
-  const filename = JSON.parse(stdout)[0]?.filename
-  if (!filename) {
+  const parsed = JSON.parse(stdout) as
+    | Array<{ filename?: unknown }>
+    | Record<string, { filename?: unknown }>
+  const first = Array.isArray(parsed)
+    ? parsed[0]
+    : Object.values(parsed)[0]
+  const filename = first?.filename
+  if (typeof filename !== 'string' || !filename) {
     console.error(`❌ npm pack returned no filename: ${stdout}`)
     process.exit(1)
   }

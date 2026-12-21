@@ -257,7 +257,7 @@ export function renderChromeToolResultMessage(output: MCPToolResult, toolName: C
 }
 
 /**
- * Returns tool method overrides for Claude in Chrome MCP tools. Use this to customize
+ * Returns tool method overrides for OpenClaude in Chrome MCP tools. Use this to customize
  * rendering for chrome tools in a single spread operation.
  */
 export function getOpenClaudeInChromeMCPToolOverrides(toolName: string): {

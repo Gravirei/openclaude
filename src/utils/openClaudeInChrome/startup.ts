@@ -9,6 +9,23 @@ type OpenClaudeInChromeSetupResult = ReturnType<typeof setupOpenClaudeInChrome>
 
 export type OpenClaudeInChromeStartupMode = 'disabled' | 'explicit' | 'auto'
 
+export const OPENCLAUDE_IN_CHROME_WSL_WARNING =
+  'Warning: OpenClaude in Chrome is not supported in WSL at this time; ignoring --chrome.\n'
+
+export function resolveOpenClaudeInChromePlatformGate({
+  isWSL,
+  chromeFlag,
+}: {
+  isWSL: boolean
+  chromeFlag?: boolean
+}): { supported: boolean; warning?: string } {
+  if (!isWSL) return { supported: true }
+  return {
+    supported: false,
+    ...(chromeFlag === true && { warning: OPENCLAUDE_IN_CHROME_WSL_WARNING }),
+  }
+}
+
 export function resolveOpenClaudeInChromeStartupMode({
   explicitEnabled,
   autoEnabled,

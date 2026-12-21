@@ -222,11 +222,23 @@ const fakeChrome = {
     },
   },
   scripting: {
-    executeScript: async (config: { world?: string; args?: unknown[]; files?: string[] }) => {
+    executeScript: async (config: {
+      world?: string
+      args?: unknown[]
+      files?: string[]
+      func?: (...args: unknown[]) => unknown
+    }) => {
       if (config.world === 'MAIN' && config.args && config.args.length === 3) {
         return [{ result: { ok: true, files: (config.args[0] as unknown[]).length } }]
       }
       if (config.files) return [{ result: undefined }]
+      if (
+        config.world === 'MAIN' &&
+        config.args?.length === 1 &&
+        typeof config.func === 'function'
+      ) {
+        return [{ result: config.func(...config.args) }]
+      }
       return [{ result: true }]
     },
   },
@@ -802,6 +814,67 @@ describe('extension background M2 integration', () => {
     expect(responseText(result)).toContain('denied for this session')
     expect(permissionRequests()).toHaveLength(denyCount)
     permissionDecisionFor = () => 'deny'
+  })
+
+  test('evaluates javascript_tool expressions and returns JSON values', async () => {
+    const tab = await fakeChrome.tabs.create({ url: 'https://js.test/' })
+    try {
+      const arithmetic = await callTool('javascript_tool', {
+        tabId: tab.id,
+        text: '1 + 1',
+        permissionMode: 'skip_all_permission_checks',
+      })
+      expect(arithmetic.isError).toBeUndefined()
+      expect(responseText(arithmetic)).toBe('2')
+
+      const object = await callTool('javascript_tool', {
+        tabId: tab.id,
+        text: '({ ok: true })',
+        permissionMode: 'skip_all_permission_checks',
+      })
+      expect(object.isError).toBeUndefined()
+      expect(responseText(object)).toBe('{"ok":true}')
+
+      const statement = await callTool('javascript_tool', {
+        tabId: tab.id,
+        text: 'return 7',
+        permissionMode: 'skip_all_permission_checks',
+      })
+      expect(statement.isError).toBeUndefined()
+      expect(responseText(statement)).toBe('7')
+
+      // Preserve sloppy-mode semantics (pre-fix javascript_tool behavior).
+      const thisCheck = await callTool('javascript_tool', {
+        tabId: tab.id,
+        text: 'this === globalThis',
+        permissionMode: 'skip_all_permission_checks',
+      })
+      expect(thisCheck.isError).toBeUndefined()
+      expect(responseText(thisCheck)).toBe('true')
+      const sloppyGlobal = await callTool('javascript_tool', {
+        tabId: tab.id,
+        text: '__openclaudeProbeGlobal = 7',
+        permissionMode: 'skip_all_permission_checks',
+      })
+      expect(sloppyGlobal.isError).toBeUndefined()
+      expect(responseText(sloppyGlobal)).toBe('7')
+      delete (globalThis as { __openclaudeProbeGlobal?: unknown })
+        .__openclaudeProbeGlobal
+
+      const probeGlobal = globalThis as { __probeSyntaxCount?: number }
+      probeGlobal.__probeSyntaxCount = 0
+      const runtimeSyntaxError = await callTool('javascript_tool', {
+        tabId: tab.id,
+        text: "(() => { globalThis.__probeSyntaxCount += 1; throw new SyntaxError('probe') })()",
+        permissionMode: 'skip_all_permission_checks',
+      })
+      expect(runtimeSyntaxError.isError).toBe(true)
+      expect(responseText(runtimeSyntaxError)).toContain('probe')
+      expect(probeGlobal.__probeSyntaxCount).toBe(1)
+      delete probeGlobal.__probeSyntaxCount
+    } finally {
+      tabs.delete(tab.id)
+    }
   })
 
   test('enforces policy blocks, high-risk confirmation, plan mode, and skip modes', async () => {

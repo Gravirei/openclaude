@@ -614,7 +614,10 @@ and persistent grants, blocked/high-risk origin policy, and one-time guards for
 sensitive fields. No claude.ai subscription or Anthropic bridge is required.
 See [extension/openclaude-chrome/README.md](extension/openclaude-chrome/README.md)
 for install/build steps, `bun run build:extension`, permission modes,
-platform support, and troubleshooting.
+platform support, and troubleshooting, and
+[docs/architecture/openclaude-in-chrome-verification.md](docs/architecture/openclaude-in-chrome-verification.md)
+for the automated E2E suite (`bun run test:chrome-e2e`), limits, platform
+matrix, and release checklist.
 
 ## Headless gRPC Server
 

@@ -1073,7 +1073,7 @@ async function onNativeMessage(message) {
       nativePort?.postMessage({ type: 'pong', timestamp: Date.now() })
       return
     case 'get_status':
-      nativePort?.postMessage({ type: 'status_response', native_host_version: '0.1.0' })
+      nativePort?.postMessage({ type: 'status_response', native_host_version: '1.0.0' })
       return
     case 'upload_begin':
       handleUploadBegin(message)
@@ -1449,7 +1449,18 @@ function executeJavascript(tabId, code) {
     target: { tabId },
     world: 'MAIN',
     func: source => {
-      const result = Function(source)()
+      const code = String(source ?? '')
+      const expression = code.trim().replace(/;+\s*$/, '')
+      let compiled
+      try {
+        compiled = Function(`return (${expression}\n)`)
+      } catch (error) {
+        if (error?.name !== 'SyntaxError') throw error
+        compiled = Function(code)
+      }
+      // Execute only after compilation succeeds so a runtime SyntaxError
+      // thrown by the script itself is never re-run as statement source.
+      const result = compiled()
       if (result === undefined) return '(no result)'
       if (typeof result === 'string') return result
       try {

@@ -11,7 +11,9 @@ import {
   OPENCLAUDE_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER,
 } from './prompt.js'
 import {
+  OPENCLAUDE_IN_CHROME_WSL_WARNING,
   mergeOpenClaudeInChromeStartupConfig,
+  resolveOpenClaudeInChromePlatformGate,
   resolveOpenClaudeInChromeStartupMode,
 } from './startup.js'
 
@@ -38,7 +40,7 @@ process.argv.push('--debug-to-stderr')
 const { setClaudeConfigHomeDirForTesting } = await import(envUtilsUrl)
 const { setupOpenClaudeInChrome, waitForOpenClaudeInChromeSetup } = await import(setupUrl)
 
-test('isolated Claude-in-Chrome setup', async () => {
+test('isolated OpenClaude in Chrome setup', async () => {
   const mode = process.env.TEST_SETUP_MODE
   const configDir = process.env.TEST_CONFIG_DIR!
   const cliEntrypoint = process.env.TEST_CLI_ENTRYPOINT!
@@ -61,7 +63,7 @@ test('isolated Claude-in-Chrome setup', async () => {
   const chromeServer = setup.mcpConfig['openclaude-in-chrome']
   expect(chromeServer?.type).toBe('stdio')
   if (chromeServer?.type !== 'stdio') {
-    throw new Error('Expected the Claude-in-Chrome stdio server')
+    throw new Error('Expected the OpenClaude in Chrome stdio server')
   }
 
   const resolvedTarget = chromeServer.args[0]
@@ -148,7 +150,7 @@ const setupResult = {
 }
 
 describe('resolveOpenClaudeInChromeStartupMode', () => {
-  test('uses explicit Chrome startup only when subscriber access is available', () => {
+  test('uses explicit Chrome startup only when feature access is available', () => {
     expect(
       resolveOpenClaudeInChromeStartupMode({
         explicitEnabled: true,
@@ -166,7 +168,7 @@ describe('resolveOpenClaudeInChromeStartupMode', () => {
     ).toBe('disabled')
   })
 
-  test('uses auto Chrome startup only when subscriber access is available', () => {
+  test('uses auto Chrome startup only when feature access is available', () => {
     expect(
       resolveOpenClaudeInChromeStartupMode({
         explicitEnabled: false,
@@ -195,6 +197,29 @@ describe('resolveOpenClaudeInChromeStartupMode', () => {
   })
 })
 
+describe('resolveOpenClaudeInChromePlatformGate', () => {
+  test('rejects WSL and warns only when --chrome was explicitly requested', () => {
+    expect(
+      resolveOpenClaudeInChromePlatformGate({ isWSL: true, chromeFlag: true }),
+    ).toEqual({
+      supported: false,
+      warning: OPENCLAUDE_IN_CHROME_WSL_WARNING,
+    })
+    expect(
+      resolveOpenClaudeInChromePlatformGate({ isWSL: true }),
+    ).toEqual({ supported: false })
+    expect(
+      resolveOpenClaudeInChromePlatformGate({
+        isWSL: true,
+        chromeFlag: false,
+      }),
+    ).toEqual({ supported: false })
+    expect(
+      resolveOpenClaudeInChromePlatformGate({ isWSL: false, chromeFlag: true }),
+    ).toEqual({ supported: true })
+  })
+})
+
 describe('mergeOpenClaudeInChromeStartupConfig', () => {
   test('explicit startup merges MCP config, allowed tools, and prepends the Chrome system prompt', () => {
     const merged = mergeOpenClaudeInChromeStartupConfig({
@@ -215,7 +240,7 @@ describe('mergeOpenClaudeInChromeStartupConfig', () => {
     )
   })
 
-  test('auto startup merges MCP config and appends the Chrome skill hint only for subscribers', () => {
+  test('auto startup merges MCP config and appends the Chrome skill hint', () => {
     const merged = mergeOpenClaudeInChromeStartupConfig({
       mode: 'auto',
       setupResult,

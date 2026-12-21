@@ -39,14 +39,14 @@ function log(message: string, ...args: unknown[]): void {
   if (LOG_FILE) {
     const timestamp = new Date().toISOString()
     const formattedArgs = args.length > 0 ? ' ' + jsonStringify(args) : ''
-    const logLine = `[${timestamp}] [Claude Chrome Native Host] ${message}${formattedArgs}\n`
+    const logLine = `[${timestamp}] [OpenClaude Chrome Native Host] ${message}${formattedArgs}\n`
     // Fire-and-forget: logging is best-effort and callers (including event
     // handlers) don't await
     void appendFile(LOG_FILE, logLine).catch(() => {
       // Ignore file write errors
     })
   }
-  console.error(`[Claude Chrome Native Host] ${message}`, ...args)
+  console.error(`[OpenClaude Chrome Native Host] ${message}`, ...args)
 }
 /**
  * Send a message to stdout (Chrome native messaging protocol)
@@ -56,12 +56,19 @@ export function sendChromeMessage(message: string): void {
   const lengthBuffer = Buffer.alloc(4)
   lengthBuffer.writeUInt32LE(jsonBytes.length, 0)
 
-  process.stdout.write(lengthBuffer)
-  process.stdout.write(jsonBytes)
+  try {
+    process.stdout.write(lengthBuffer)
+    process.stdout.write(jsonBytes)
+  } catch (error) {
+    log('Failed to write native message to Chrome:', error)
+  }
 }
 
 export async function runChromeNativeHost(): Promise<void> {
   log('Initializing...')
+  process.stdout.on('error', error => {
+    log('Chrome native messaging stdout error:', error)
+  })
 
   const host = new ChromeNativeHost()
   const messageReader = new ChromeMessageReader()
@@ -243,6 +250,7 @@ class ChromeNativeHost {
     if (!this.running) {
       return
     }
+    this.running = false
 
     // Close all MCP clients
     for (const [, client] of this.mcpClients) {
@@ -572,10 +580,10 @@ class ChromeNativeHost {
     })
 
     socket.on('close', () => {
+      const wasKnown = this.mcpClients.delete(clientId)
       log(
-        `MCP client ${clientId} disconnected. Remaining clients: ${this.mcpClients.size - 1}`,
+        `MCP client ${clientId} disconnected. Remaining clients: ${this.mcpClients.size}`,
       )
-      this.mcpClients.delete(clientId)
       if (this.lastToolRequestClientId === clientId) {
         this.lastToolRequestClientId = null
       }
@@ -583,12 +591,17 @@ class ChromeNativeHost {
       // Only notify Chrome when the last MCP client disconnects. Transient
       // probe connections (for example the /chrome browser picker or /clear
       // session-reset socket) must not tear down a live session's state.
-      if (this.mcpClients.size === 0) {
-        sendChromeMessage(
-          jsonStringify({
-            type: 'mcp_disconnected',
-          }),
-        )
+      // Skip during host shutdown (stdout is already closing).
+      if (wasKnown && this.mcpClients.size === 0 && this.running) {
+        try {
+          sendChromeMessage(
+            jsonStringify({
+              type: 'mcp_disconnected',
+            }),
+          )
+        } catch (error) {
+          log('Failed to notify Chrome of MCP disconnect:', error)
+        }
       }
     })
   }

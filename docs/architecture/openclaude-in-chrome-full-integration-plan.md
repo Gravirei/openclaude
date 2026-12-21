@@ -5,10 +5,11 @@ The extension side-panel / Cowork / Claude Desktop feature set (step 5) is
 explicitly out of scope.
 
 Milestone status: M0 (protocol/registry/chunking), M1 (CDP interaction and page
-understanding), M2 (missing tools and session lifecycle), and M3 (permissions
-and safety) are committed; M4 (startup/install/distribution/VS Code) is
-implemented on this branch pending verification; M5 (verification and release)
-is pending.
+understanding), M2 (missing tools and session lifecycle), M3 (permissions
+and safety), and M4 (startup/install/distribution/VS Code, `e83a7cea`) are
+committed; M5 (verification and release) is implemented on this branch pending
+final verification and commit. See `openclaude-in-chrome-verification.md` for
+the automated coverage map, limits, platform matrix, and release checklist.
 
 Branch: `feat/openclaude-in-chrome`.
 
@@ -515,6 +516,14 @@ manually; docs updated.
 - **Release**: docs/config reference, web command/flag data, CHANGELOG/plan
   status, issue + PR slices, versioning of extension/native host, cleanup of
   temporary flags.
+
+**Implementation status:** unit/integration coverage, limits tests, clean-install
+registration checks, CI extension job, real-browser E2E (`scripts/chrome-e2e.ts`
++ `chrome-e2e.yml`) including simulated old-extension protocol mismatch and
+WSL/startup-state checks, web data, and release docs are implemented. The E2E
+suite passes locally with Chrome for Testing under Xvfb; the manual
+platform/browser matrix in `openclaude-in-chrome-verification.md` remains the
+release sign-off step.
 
 ## 5. Main files to add/modify
 

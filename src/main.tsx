@@ -135,7 +135,7 @@ import { assertMinVersion } from './utils/autoUpdater.js';
 import { setupOpenClaudeInChrome, shouldAutoEnableOpenClaudeInChrome, shouldEnableOpenClaudeInChrome, shouldPromptForOpenClaudeInChromeStartup, waitForOpenClaudeInChromeSetup } from './utils/openClaudeInChrome/setup.js';
 import { isChromeExtensionInstalled } from './utils/openClaudeInChrome/setup.js';
 import { env } from './utils/env.js';
-import { mergeOpenClaudeInChromeStartupConfig, resolveOpenClaudeInChromeStartupMode } from './utils/openClaudeInChrome/startup.js';
+import { mergeOpenClaudeInChromeStartupConfig, resolveOpenClaudeInChromePlatformGate, resolveOpenClaudeInChromeStartupMode } from './utils/openClaudeInChrome/startup.js';
 import { getContextWindowForModel } from './utils/context.js';
 import { loadConversationForResume } from './utils/conversationRecovery.js';
 import { buildDeepLinkBanner } from './utils/deepLink/banner.js';
@@ -1536,15 +1536,19 @@ async function run(): Promise<CommanderCommand> {
       }
     }
 
-    // Extract OpenClaude in Chrome option and enforce claude.ai subscriber access.
+    // Extract OpenClaude in Chrome option and resolve first-party startup gating.
     const chromeOpts = options as {
       chrome?: boolean;
     };
     // Store the explicit CLI flag so teammates can inherit it
     setChromeFlagOverride(chromeOpts.chrome);
-    const chromeUnsupportedWsl = env.isWslEnvironment();
-    if (chromeUnsupportedWsl && chromeOpts.chrome === true) {
-      process.stderr.write('Warning: OpenClaude in Chrome is not supported in WSL at this time; ignoring --chrome.\n');
+    const chromePlatformGate = resolveOpenClaudeInChromePlatformGate({
+      isWSL: env.isWslEnvironment(),
+      chromeFlag: chromeOpts.chrome,
+    });
+    const chromeUnsupportedWsl = !chromePlatformGate.supported;
+    if (chromePlatformGate.warning) {
+      process.stderr.write(chromePlatformGate.warning);
     }
     const chromeStartupPromptPending =
       !chromeUnsupportedWsl &&
@@ -1552,9 +1556,9 @@ async function run(): Promise<CommanderCommand> {
     const openClaudeInChromeStartupMode = resolveOpenClaudeInChromeStartupMode({
       explicitEnabled: !chromeUnsupportedWsl && shouldEnableOpenClaudeInChrome(chromeOpts.chrome),
       autoEnabled: chromeUnsupportedWsl || chromeStartupPromptPending ? false : shouldAutoEnableOpenClaudeInChrome(chromeOpts.chrome),
-      // Browser automation is a first-party feature; it does not require a
-      // claude.ai subscription. Explicit flags and config opt-outs are handled
-      // by shouldEnableOpenClaudeInChrome / shouldAutoEnableOpenClaudeInChrome.
+      // Browser automation is a first-party feature with no account/subscription
+      // gate. Explicit flags and config opt-outs are handled by
+      // shouldEnableOpenClaudeInChrome / shouldAutoEnableOpenClaudeInChrome.
       hasOpenClaudeInChromeAccess: true
     });
     const enableOpenClaudeInChrome = openClaudeInChromeStartupMode === 'explicit';

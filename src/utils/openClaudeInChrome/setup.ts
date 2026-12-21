@@ -94,7 +94,7 @@ export function waitForOpenClaudeInChromeSetup(): Promise<void> {
 }
 
 /**
- * Setup Claude in Chrome MCP server and tools
+ * Setup OpenClaude in Chrome MCP server and tools
  *
  * @returns MCP config and allowed tools, or throws an error if platform is unsupported
  */
@@ -194,7 +194,7 @@ function getNativeMessagingHostsDirs(): string[] {
     // Windows uses a single location with registry entries pointing to it
     const home = homedir()
     const appData = process.env.APPDATA || join(home, 'AppData', 'Local')
-    return [join(appData, 'Claude Code', 'ChromeNativeHost')]
+    return [join(appData, 'OpenClaude', 'ChromeNativeHost')]
   }
 
   // macOS and Linux: return all browser native messaging directories
@@ -371,7 +371,7 @@ function isChromeExtensionInstalled_CACHED_MAY_BE_STALE(): boolean {
 }
 
 /**
- * Detects if the Claude in Chrome extension is installed by checking the Extensions
+ * Detects if the OpenClaude in Chrome extension is installed by checking the Extensions
  * directory across all supported Chromium-based browsers and their profiles.
  *
  * @returns Object with isInstalled boolean and the browser where the extension was found

@@ -1,0 +1,89 @@
+name: Chrome E2E
+
+on:
+  pull_request:
+    paths:
+      - 'extension/openclaude-chrome/**'
+      - 'src/utils/openClaudeInChrome/**'
+      - 'src/cli/print.ts'
+      - 'src/cli/structuredIO.ts'
+      - 'scripts/chrome-e2e*'
+      - 'scripts/build-extension.ts'
+      - 'src/utils/config.ts'
+      - 'package.json'
+      - 'bun.lock'
+      - '.bun-version'
+      - '.node-version'
+      - '.github/workflows/chrome-e2e.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'extension/openclaude-chrome/**'
+      - 'src/utils/openClaudeInChrome/**'
+      - 'src/cli/print.ts'
+      - 'src/cli/structuredIO.ts'
+      - 'scripts/chrome-e2e*'
+      - 'scripts/build-extension.ts'
+      - 'src/utils/config.ts'
+      - 'package.json'
+      - 'bun.lock'
+      - '.bun-version'
+      - '.node-version'
+      - '.github/workflows/chrome-e2e.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chrome-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-chrome-e2e-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-chrome-e2e-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Set up Chrome for Testing
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        with:
+          chrome-version: stable
+
+      - name: Install xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+
+      - name: Build extension package
+        run: bun run build:extension
+
+      - name: Run real-browser E2E suite
+        env:
+          OPENCLAUDE_CHROME_E2E_BINARY: ${{ steps.setup-chrome.outputs.chrome-path }}
+          OPENCLAUDE_CHROME_E2E_REQUIRED: '1'
+        run: xvfb-run -a bun run test:chrome-e2e

@@ -84,6 +84,31 @@ appear as chat cards with allow-once, allow-site-session, allow-site-persistent
 - Unsupported: WSL. `/chrome` shows a clear unsupported message and `--chrome`
   is ignored with a warning on WSL; run OpenClaude on a native host instead.
 
+Linux has an automated real-browser E2E job (`chrome-e2e.yml`, Chrome for
+Testing under Xvfb); macOS/Windows and Edge/other Chromium browsers are on the
+manual release matrix. See
+`docs/architecture/openclaude-in-chrome-verification.md` for the full matrix.
+
+## Verification
+
+```bash
+# extension zip + manifest/script validation
+bun run build:extension
+# focused Chrome unit/integration tests
+bun run scripts/run-tests.ts --feature=UNATTENDED_RETRY --max-concurrency=1 \
+  src/utils/openClaudeInChrome src/cli/structuredIO.chromePermission.test.ts \
+  scripts/chrome-e2e.test.ts scripts/verify-clean-install.test.ts
+# real-browser E2E (Chrome for Testing/Chromium + Xvfb or a display)
+bun run test:chrome-e2e
+```
+
+Hard limits enforced across the bridge/extension: 1 MB frames, 10 MB uploads
+in 512 KB chunks, 850k base64 screenshot payloads, 1,000 console/network
+entries per tab, 100 GIF frames / 60 s / 64 MB, 25-step batch/shortcut replay,
+and 60 s permission prompt timeouts. Full limits table, E2E scenarios, and the
+release checklist are in
+`docs/architecture/openclaude-in-chrome-verification.md`.
+
 ## Permissions and debugging
 
 The manifest requests `nativeMessaging`, `tabs`, `activeTab`, `scripting`,

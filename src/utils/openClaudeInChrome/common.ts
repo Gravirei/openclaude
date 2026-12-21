@@ -527,7 +527,7 @@ export function getAllSocketPaths(): string[] {
 }
 
 function getSocketName(): string {
-  // NOTE: This must match the one used in the Claude in Chrome MCP
+  // NOTE: This legacy socket name must match the OpenClaude in Chrome bridge protocol
   return `claude-mcp-browser-bridge-${getUsername()}`
 }
 

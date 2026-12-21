@@ -19,7 +19,7 @@ describe('shouldEnableOpenClaudeInChromeSkill', () => {
     ).toEqual([])
   })
 
-  test('requires both auto-enable eligibility and subscriber access', () => {
+  test('requires both auto-enable eligibility and feature access', () => {
     expect(
       shouldEnableOpenClaudeInChromeSkill({
         autoEnabled: true,

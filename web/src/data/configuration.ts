@@ -57,6 +57,10 @@ export const settingOptions: SettingOption[] = [
   { key: 'agentModels', description: 'Map of route key to provider connection info (base_url, api_key, model) for cross-provider agent routing.' },
   { key: 'agentRouting', description: 'Map of agent identifier to a model name from agentModels; use the "default" key as fallback.' },
   { key: 'advisorModel', description: 'Advisor model for the server-side advisor tool.' },
+  { key: 'chromeSecurity', description: 'OpenClaude in Chrome origin policy: blockedOrigins, highRiskOrigins, trustedHighRiskOrigins, highRiskHeuristics. Project/local settings cannot weaken it; user, flag, and managed policy settings merge in that order.' },
+  { key: 'openClaudeInChrome', description: 'OpenClaude in Chrome settings block. openClaudeInChrome.security accepts the same policy fields as chromeSecurity for user, flag, and managed policy settings.' },
+  { key: 'openClaudeInChromeDefaultEnabled', description: 'Enable OpenClaude in Chrome by default (true/false). Lives in the global config (~/.openclaude.json); unset asks interactively when the extension is detected. --chrome/--no-chrome and OPENCLAUDE_ENABLE_CFC take precedence.' },
+  { key: 'browserExtensionId', description: 'Custom Chrome extension ID allowed to use the OpenClaude native host. Lives in the global config (~/.openclaude.json); defaults to the pinned first-party ID.' },
 ]
 
 export interface EnvVar {
@@ -98,4 +102,7 @@ export const envVars: EnvVar[] = [
   { name: 'OPENCLAUDE_SMART_ROUTING', description: 'Set to 1/true to enable smart auto-routing as a startup default (settings.smartRouting overrides it).' },
   { name: 'OPENCLAUDE_SMART_ROUTING_SIMPLE', description: 'agentModels key or model id used for turns classified "simple".' },
   { name: 'OPENCLAUDE_SMART_ROUTING_STRONG', description: 'agentModels key or model id used for "strong" turns and as the routed-error fallback.' },
+  { name: 'OPENCLAUDE_ENABLE_CFC', description: 'Enable (1/true/yes/on) or disable (0/false/no/off) OpenClaude in Chrome by default. --chrome/--no-chrome override it; explicit values also apply in non-interactive sessions.' },
+  { name: 'OPENCLAUDE_CHROME_PERMISSION_MODE', description: 'Extension site-permission mode: ask (default), follow_a_plan, skip_site_check, or skip_all_permission_checks. Project/local env cannot set it.' },
+  { name: 'OPENCLAUDE_CHROME_EXTENSION_ID', description: 'Custom Chrome extension ID trusted by the OpenClaude native host and used for extension status/options URLs.' },
 ]
